@@ -144,6 +144,27 @@ class _RaceReplayView extends HookWidget {
         ? 1.0
         : tracks.map((HorseTrack track) => track.finishTime).reduce(math.max) + afterFinishSeconds;
 
+    // レースの競馬場と芝・ダートから、コースの形を決める
+    final OvalCourseShape course = OvalCourseShape.forRace(race.venue, race.surface);
+
+    // 全馬の内外の位置（3D画面と同じ計算。実際に近い幅で計算して、描くときに広げる）
+    final RaceLanePlan lanePlan = useMemoized(
+      () => RaceLanePlan.build(
+        tracks: tracks,
+
+        numberOfHorses: race.horses.length,
+
+        raceDistance: race.distanceMeters.toDouble(),
+
+        homeStretchMeters: course.finishLapPosition,
+
+        trackWidthMeters: _FlatCoursePainter.realTrackWidthMeters,
+
+        endSeconds: endSeconds,
+      ),
+      <Object?>[tracks],
+    );
+
     final AnimationController controller = useAnimationController(
       duration: Duration(milliseconds: (endSeconds * 1000).round()),
     );
@@ -240,9 +261,12 @@ class _RaceReplayView extends HookWidget {
           child: CustomPaint(
             painter: _FlatCoursePainter(
               // course: OvalCourseShape.kyotoDirt,
-              course: OvalCourseShape.forRace(race.venue, race.surface),
+              // course: OvalCourseShape.forRace(race.venue, race.surface),
+              course: course,
 
               tracks: tracks,
+
+              lanePlan: lanePlan,
 
               raceDistance: race.distanceMeters.toDouble(),
 
@@ -366,6 +390,7 @@ class _FlatCoursePainter extends CustomPainter {
   _FlatCoursePainter({
     required this.course,
     required this.tracks,
+    required this.lanePlan,
     required this.raceDistance,
     required this.currentSeconds,
     required this.numberOfHorses,
@@ -375,6 +400,9 @@ class _FlatCoursePainter extends CustomPainter {
 
   final List<HorseTrack> tracks;
 
+  /// 全馬の内外の位置
+  final RaceLanePlan lanePlan;
+
   final double raceDistance;
 
   final double currentSeconds;
@@ -383,6 +411,9 @@ class _FlatCoursePainter extends CustomPainter {
 
   /// コースの幅（m）。見やすくするため実際より太くしている
   static const double trackWidthMeters = 60;
+
+  /// 内外の位置を計算するときの走路の幅（m）。3D画面と同じ実際に近い幅
+  static const double realTrackWidthMeters = 25;
 
   /// 馬の丸の半径（m）
   static const double horseRadiusMeters = 1.4;
@@ -450,7 +481,9 @@ class _FlatCoursePainter extends CustomPainter {
     for (final HorseTrack track in runners) {
       final int horseNumber = track.horse.horseNumber;
 
-      final double laneOffset = _laneOffsetFor(horseNumber);
+      // final double laneOffset = _laneOffsetFor(horseNumber);
+      // 実際に近い幅で計算した位置を、太く描いたコースの幅に合わせて広げる
+      final double laneOffset = lanePlan.laneAt(horseNumber, currentSeconds) * trackWidthMeters / realTrackWidthMeters;
 
       final double distance = track.distanceAt(currentSeconds);
 
@@ -484,18 +517,19 @@ class _FlatCoursePainter extends CustomPainter {
     canvas.restore();
   }
 
-  /// 馬番ごとに走る位置（内ラチからの距離）を固定する。仮の置き方
-  double _laneOffsetFor(int horseNumber) {
-    const double innerMargin = 3.0;
-
-    const double outerMargin = 3.0;
-
-    const double usableWidth = trackWidthMeters - innerMargin - outerMargin;
-
-    final double step = usableWidth / math.max(numberOfHorses - 1, 1);
-
-    return innerMargin + (horseNumber - 1) * step;
-  }
+  // 馬番ごとに走る位置（内ラチからの距離）を固定する。仮の置き方
+  // （RaceLanePlan で内外の位置を決めるようにしたので、使わなくなった）
+  // double _laneOffsetFor(int horseNumber) {
+  //   const double innerMargin = 3.0;
+  //
+  //   const double outerMargin = 3.0;
+  //
+  //   const double usableWidth = trackWidthMeters - innerMargin - outerMargin;
+  //
+  //   final double step = usableWidth / math.max(numberOfHorses - 1, 1);
+  //
+  //   return innerMargin + (horseNumber - 1) * step;
+  // }
 
   @override
   bool shouldRepaint(covariant _FlatCoursePainter oldDelegate) =>
