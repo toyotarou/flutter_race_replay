@@ -48,7 +48,11 @@ class FlatCourseScreen extends HookConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('レース展開（平面）'),
-        actions: <Widget>[TextButton(onPressed: () => context.push('/model'), child: const Text('3D確認'))],
+
+        actions: <Widget>[
+          TextButton(onPressed: () => context.push('/race3d'), child: const Text('3D再生')),
+          TextButton(onPressed: () => context.push('/model'), child: const Text('3D確認')),
+        ],
       ),
 
       body: Column(
