@@ -208,6 +208,19 @@ class _Race3dView extends HookWidget {
   /// 影のふちのぼかし（m）
   static const double shadowSoftnessMeters = 0.15;
 
+  /// 俯瞰カメラ：見ている中心から、カメラがどれだけ離れているか（m）
+  static final vm.Vector3 overheadCameraOffset = vm.Vector3(0, 225, -435);
+
+  /// 俯瞰の拡大：一番小さいとき（コース全体が見える大きさ）
+  static const double minimumOverheadZoom = 1;
+
+  /// 俯瞰の拡大：一番大きいとき（8倍）
+  static const double maximumOverheadZoom = 40;
+
+  /// 俯瞰で見ている中心を動かせる範囲（地面の大きさの半分・m）
+  static const double groundHalfWidthMeters = 700;
+  static const double groundHalfDepthMeters = 500;
+
   @override
   Widget build(BuildContext context) {
     // const OvalCourseShape course = OvalCourseShape.kyotoDirt;
@@ -260,6 +273,15 @@ class _Race3dView extends HookWidget {
 
     /// 視点にしている馬の馬番（null は先頭を追いかける）
     final ValueNotifier<int?> focusedHorseNumber = useState<int?>(null);
+
+    /// 俯瞰の拡大の具合（1 がそのまま）
+    final ValueNotifier<double> overheadZoom = useState(1.0);
+
+    /// 俯瞰で見ている中心（地面の x と z・m）
+    final ValueNotifier<vm.Vector2> overheadCenter = useState(vm.Vector2.zero());
+
+    /// 2本指で触り始めたときの拡大の具合
+    final ObjectRef<double> zoomAtGestureStart = useRef(1.0);
 
     // コースとキツネを作る
     useEffect(() {
@@ -629,7 +651,12 @@ class _Race3dView extends HookWidget {
 
       // 俯瞰
       if (overheadView.value) {
-        return (eye: vm.Vector3(0, 320, -620), target: vm.Vector3(0, 0, 0));
+        // return (eye: vm.Vector3(0, 320, -620), target: vm.Vector3(0, 0, 0));
+
+        // 見ている中心に、拡大したぶんだけカメラを近づける
+        final vm.Vector3 target = vm.Vector3(overheadCenter.value.x, 0, overheadCenter.value.y);
+
+        return (eye: target + overheadCameraOffset / overheadZoom.value, target: target);
       }
 
       // 先頭を後ろから追いかける
@@ -668,7 +695,71 @@ class _Race3dView extends HookWidget {
     } else if (!ready.value) {
       sceneArea = const Center(child: CircularProgressIndicator());
     } else {
-      sceneArea = scene3d.SceneView(scene, camera: camera);
+      // sceneArea = scene3d.SceneView(scene, camera: camera);
+
+      // 俯瞰のときだけ：2本指で広げると拡大、指でずらすとカメラが同じ向きに動く、2回タップで元に戻す
+      final double viewHeight = MediaQuery.sizeOf(context).height;
+
+      sceneArea = GestureDetector(
+        onScaleStart: overheadView.value
+            ? (ScaleStartDetails details) {
+                zoomAtGestureStart.value = overheadZoom.value;
+              }
+            : null,
+
+        onScaleUpdate: overheadView.value
+            ? (ScaleUpdateDetails details) {
+                final double zoom = (zoomAtGestureStart.value * details.scale).clamp(
+                  minimumOverheadZoom,
+                  maximumOverheadZoom,
+                );
+
+                // 画面の1点が、地面の何mにあたるか（大体）
+                final double metersPerPixel =
+                    2 * (overheadCameraOffset.length / zoom) * math.tan(cameraFovRadians / 2) / viewHeight;
+
+                // 斜めから見ているので、縦の動きは地面の上では長くなる
+                final double depthFactor = overheadCameraOffset.length / overheadCameraOffset.y;
+
+                // overheadCenter.value = vm.Vector2(
+                //   (overheadCenter.value.x + details.focalPointDelta.dx * metersPerPixel).clamp(
+                //     -groundHalfWidthMeters,
+                //     groundHalfWidthMeters,
+                //   ),
+                //   (overheadCenter.value.y + details.focalPointDelta.dy * metersPerPixel * depthFactor).clamp(
+                //     -groundHalfDepthMeters,
+                //     groundHalfDepthMeters,
+                //   ),
+                // );
+
+                // 指を動かした向きに合わせて、見ている中心を動かす
+                // （左右は引く、上下は足す）
+                overheadCenter.value = vm.Vector2(
+                  (overheadCenter.value.x - details.focalPointDelta.dx * metersPerPixel).clamp(
+                    -groundHalfWidthMeters,
+                    groundHalfWidthMeters,
+                  ),
+                  // (overheadCenter.value.y - details.focalPointDelta.dy * metersPerPixel * depthFactor).clamp(
+                  (overheadCenter.value.y + details.focalPointDelta.dy * metersPerPixel * depthFactor).clamp(
+                    -groundHalfDepthMeters,
+                    groundHalfDepthMeters,
+                  ),
+                );
+
+                overheadZoom.value = zoom;
+              }
+            : null,
+
+        onDoubleTap: overheadView.value
+            ? () {
+                overheadZoom.value = 1.0;
+
+                overheadCenter.value = vm.Vector2.zero();
+              }
+            : null,
+
+        child: scene3d.SceneView(scene, camera: camera),
+      );
     }
 
     /// 操作パーツを乗せる半透明の板の色
