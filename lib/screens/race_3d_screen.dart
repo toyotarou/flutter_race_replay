@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
@@ -17,6 +18,9 @@ const String runnerModelSourcePath = 'assets/models/Fox.glb';
 
 /// 走らせるときに再生する動きの名前
 const String runAnimationName = 'Run';
+
+/// カメラの縦の視野角（ラジアン）。45度
+const double cameraFovRadians = 45 * math.pi / 180;
 
 /// 段階2：3Dのコースで走らせる画面
 class Race3dScreen extends HookConsumerWidget {
@@ -63,6 +67,22 @@ class _Race3dView extends HookWidget {
 
   /// 頭の上の枠色の玉の半径（m）
   static const double markerRadiusMeters = 0.35;
+
+  /// ゼッケンの横の長さ（m）
+  static const double clothWidthMeters = 0.7;
+
+  /// ゼッケンの縦の長さ（m）
+  static const double clothHeightMeters = 0.55;
+
+  /// ゼッケンの中心の高さを、キツネの高さの何割にするか
+  static const double clothHeightRatio = 0.62;
+
+  /// ゼッケンを体の横から少し浮かせる距離（m）。体にめり込まないように
+  static const double clothGapMeters = 0.02;
+
+  /// モデルの大きさが測れなかったときのゼッケンの位置（m）
+  static const double fallbackClothSideMeters = 0.3;
+  static const double fallbackClothCenterHeightMeters = 0.75;
 
   /// 追走カメラ：先頭からどれだけ後ろに置くか（m）
   static const double chaseBehindMeters = 35;
@@ -147,12 +167,25 @@ class _Race3dView extends HookWidget {
               return;
             }
             double modelScale = fallbackModelScale;
+
+            double clothSide = fallbackClothSideMeters;
+
+            double clothCenterHeight = fallbackClothCenterHeightMeters;
+
+            double clothCenterZ = 0.0;
+
             final vm.Aabb3? bounds = model.combinedWorldBounds;
             if (bounds != null) {
               final vm.Vector3 size = bounds.max - bounds.min;
               final double length = math.max(size.x, size.z);
               if (length > 0) {
                 modelScale = runnerLengthMeters / length;
+
+                clothSide = size.x * modelScale / 2 + clothGapMeters;
+
+                clothCenterHeight = (bounds.min.y + size.y * clothHeightRatio) * modelScale;
+
+                clothCenterZ = (bounds.min.z + size.z / 2) * modelScale;
               }
             }
             final scene3d.Node scaler = scene3d.Node(name: 'scaler_$horseNumber');
@@ -172,6 +205,38 @@ class _Race3dView extends HookWidget {
                 mesh: scene3d.Mesh(scene3d.SphereGeometry(radius: markerRadiusMeters), markerMaterial),
               ),
             );
+
+            // 胴の左右のゼッケン
+            final ui.Image clothImage = await _buildNumberClothImage(horseNumber, frame);
+
+            if (disposed) {
+              return;
+            }
+
+            final scene3d.Texture2D clothTexture = await scene3d.Texture2D.fromImage(clothImage);
+
+            if (disposed) {
+              return;
+            }
+
+            final scene3d.UnlitMaterial clothMaterial = scene3d.UnlitMaterial(colorTexture: clothTexture);
+
+            for (final double side in <double>[1.0, -1.0]) {
+              runner.add(
+                scene3d.Node(
+                  name: 'number_cloth_$horseNumber',
+                  mesh: scene3d.Mesh(
+                    _buildClothGeometry(
+                      side: side,
+                      sideOffset: clothSide,
+                      centerHeight: clothCenterHeight,
+                      centerZ: clothCenterZ,
+                    ),
+                    clothMaterial,
+                  ),
+                ),
+              );
+            }
 
             scene.add(runner);
             horseNodes[horseNumber] = runner;
@@ -293,13 +358,15 @@ class _Race3dView extends HookWidget {
         focusedHorse = track.horse;
       }
 
+      final CoursePoint point = course.pointForRace(
+        distance,
+        raceDistance,
+        laneOffset: _laneOffsetFor(track.horse.horseNumber, numberOfHorses),
+      );
+
       final scene3d.Node? node = horseNodes[track.horse.horseNumber];
+
       if (node != null) {
-        final CoursePoint point = course.pointForRace(
-          distance,
-          raceDistance,
-          laneOffset: _laneOffsetFor(track.horse.horseNumber, numberOfHorses),
-        );
         // node.position = _toWorld(point.position, horseRadiusMeters);
         node.position = _toWorld(point.position, 0);
         // モデルの前を、進む向きに合わせる（このキツネは -Z が前）
@@ -316,8 +383,8 @@ class _Race3dView extends HookWidget {
       for (int i = 0; i < standings.length; i++) standings[i].track.horse.horseNumber: i + 1,
     };
 
-    // カメラ
-    scene3d.Camera buildCamera() {
+    // カメラの位置と見ている先
+    ({vm.Vector3 eye, vm.Vector3 target}) buildCameraPose() {
       // 選んだ馬の視点
       if (focusedHorse != null && focusedDistance != null) {
         final double lane = _laneOffsetFor(focusedHorse.horseNumber, numberOfHorses);
@@ -331,16 +398,16 @@ class _Race3dView extends HookWidget {
           raceDistance,
           laneOffset: lane,
         );
-        return scene3d.PerspectiveCamera(
-          position: _toWorld(eye.position, riderEyeHeightMeters),
+
+        return (
+          eye: _toWorld(eye.position, riderEyeHeightMeters),
           target: _toWorld(look.position, riderLookHeightMeters),
-          fovFar: 3000,
         );
       }
 
       // 俯瞰
       if (overheadView.value) {
-        return scene3d.PerspectiveCamera(position: vm.Vector3(0, 320, -620), target: vm.Vector3(0, 0, 0), fovFar: 3000);
+        return (eye: vm.Vector3(0, 320, -620), target: vm.Vector3(0, 0, 0));
       }
 
       // 先頭を後ろから追いかける
@@ -355,12 +422,17 @@ class _Race3dView extends HookWidget {
         raceDistance,
         laneOffset: centerLane,
       );
-      return scene3d.PerspectiveCamera(
-        position: _toWorld(eye.position, chaseHeightMeters),
-        target: _toWorld(look.position, 1),
-        fovFar: 3000,
-      );
+
+      return (eye: _toWorld(eye.position, chaseHeightMeters), target: _toWorld(look.position, 1));
     }
+
+    final ({vm.Vector3 eye, vm.Vector3 target}) cameraPose = buildCameraPose();
+
+    final scene3d.PerspectiveCamera camera = scene3d.PerspectiveCamera(
+      position: cameraPose.eye,
+      target: cameraPose.target,
+      fovFar: 3000,
+    );
 
     final List<int> horseNumbers = race.horses.map((HorseResult horse) => horse.horseNumber).toList()..sort();
 
@@ -372,7 +444,8 @@ class _Race3dView extends HookWidget {
     } else {
       sceneArea = Stack(
         children: <Widget>[
-          Positioned.fill(child: scene3d.SceneView(scene, camera: buildCamera())),
+          Positioned.fill(child: scene3d.SceneView(scene, camera: camera)),
+
           Positioned(
             left: 8,
             top: 8,
@@ -522,8 +595,11 @@ class _Race3dView extends HookWidget {
     final List<double> normals = <double>[];
     for (int i = 0; i <= samples; i++) {
       final double lapPosition = course.lapLength * i / samples;
-      final Offset inner = course.pointAtLap(lapPosition, laneOffset: innerLane).position;
-      final Offset outer = course.pointAtLap(lapPosition, laneOffset: outerLane).position;
+
+      final ui.Offset inner = course.pointAtLap(lapPosition, laneOffset: innerLane).position;
+
+      final ui.Offset outer = course.pointAtLap(lapPosition, laneOffset: outerLane).position;
+
       positions.addAll(<double>[inner.dx, height, -inner.dy, outer.dx, height, -outer.dy]);
       normals.addAll(<double>[0, 1, 0, 0, 1, 0]);
     }
@@ -543,6 +619,68 @@ class _Race3dView extends HookWidget {
       normals: Float32List.fromList(normals),
       indices: indices,
     );
+  }
+
+  /// ゼッケン1枚の形（キツネの入れ物から見た位置。side は 1 か -1 で左右）
+  ///
+  /// 外から見たときに数字が裏返らないように、左右で絵の貼り方を逆にしている。
+  scene3d.MeshGeometry _buildClothGeometry({
+    required double side,
+    required double sideOffset,
+    required double centerHeight,
+    required double centerZ,
+  }) {
+    final double x = sideOffset * side;
+    final double top = centerHeight + clothHeightMeters / 2;
+    final double bottom = centerHeight - clothHeightMeters / 2;
+    // 外から見て、絵の左端が来る側と右端が来る側
+    final double leftZ = centerZ - clothWidthMeters / 2 * side;
+    final double rightZ = centerZ + clothWidthMeters / 2 * side;
+
+    final Float32List positions = Float32List.fromList(<double>[
+      x, top, leftZ, // 0: 左上
+      x, top, rightZ, // 1: 右上
+      x, bottom, leftZ, // 2: 左下
+      x, bottom, rightZ, // 3: 右下
+    ]);
+    final Float32List normals = Float32List.fromList(<double>[side, 0, 0, side, 0, 0, side, 0, 0, side, 0, 0]);
+    final Float32List texCoords = Float32List.fromList(<double>[0, 0, 1, 0, 0, 1, 1, 1]);
+    return scene3d.MeshGeometry.fromArrays(
+      positions: positions,
+      normals: normals,
+      texCoords: texCoords,
+      // 表と裏の両方を張る（どちらの向きからでも見えるように）
+      indices: <int>[0, 1, 2, 1, 3, 2, 0, 2, 1, 1, 2, 3],
+    );
+  }
+
+  /// ゼッケンの絵（枠色の四角に馬番）を作る
+  Future<ui.Image> _buildNumberClothImage(int horseNumber, int frame) async {
+    const int imageWidth = 160;
+    const int imageHeight = 128;
+    final ui.Rect rect = Rect.fromLTWH(0, 0, imageWidth.toDouble(), imageHeight.toDouble());
+    final vm.Vector4 color = _frameColor(frame);
+
+    final ui.PictureRecorder recorder = ui.PictureRecorder();
+    final ui.Canvas canvas = Canvas(recorder);
+    canvas.drawRect(rect, Paint()..color = Color.from(alpha: 1, red: color.x, green: color.y, blue: color.z));
+    canvas.drawRect(
+      rect.deflate(4),
+      Paint()
+        ..color = Colors.black54
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 8,
+    );
+    final TextPainter textPainter = TextPainter(
+      text: TextSpan(
+        text: '$horseNumber',
+        style: TextStyle(color: _frameTextColor(frame), fontSize: 88, fontWeight: FontWeight.bold),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    textPainter.paint(canvas, Offset((imageWidth - textPainter.width) / 2, (imageHeight - textPainter.height) / 2));
+    final ui.Picture picture = recorder.endRecording();
+    return picture.toImage(imageWidth, imageHeight);
   }
 
   /// 光の当たり方に関係なく、その色のまま見える材質
@@ -683,11 +821,7 @@ class _FrameChip extends StatelessWidget {
       ),
       child: Text(
         '$horseNumber',
-        style: TextStyle(
-          fontSize: size * 0.55,
-          fontWeight: FontWeight.bold,
-          color: (frame == 1 || frame == 5 || frame == 8) ? Colors.black : Colors.white,
-        ),
+        style: TextStyle(fontSize: size * 0.55, fontWeight: FontWeight.bold, color: _frameTextColor(frame)),
       ),
     );
   }
@@ -747,5 +881,19 @@ vm.Vector4 _frameColor(int frame) {
       return vm.Vector4(0.98, 0.55, 0.00, 1);
     default:
       return vm.Vector4(0.96, 0.56, 0.69, 1);
+  }
+}
+
+//////////////////////////////////////
+
+/// 枠の色の上に乗せる文字の色
+Color _frameTextColor(int frame) {
+  switch (frame) {
+    case 1:
+    case 5:
+    case 8:
+      return Colors.black;
+    default:
+      return Colors.white;
   }
 }
