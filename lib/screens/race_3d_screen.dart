@@ -84,6 +84,9 @@ class _Race3dView extends HookWidget {
   static const double fallbackClothSideMeters = 0.45;
   static const double fallbackClothCenterHeightMeters = 1.7;
 
+  /// ゼッケンを付ける骨の名前（白馬のモデルの胴の真ん中の骨）
+  static const String clothBoneName = 'Torso';
+
   /// 追走カメラ：先頭からどれだけ後ろに置くか（m）
   static const double chaseBehindMeters = 35;
 
@@ -221,10 +224,44 @@ class _Race3dView extends HookWidget {
 
             final scene3d.UnlitMaterial clothMaterial = scene3d.UnlitMaterial(colorTexture: clothTexture);
 
+            // 入れ物に付けていたゼッケン（骨に付けるのでコメントアウト）
+            // for (final double side in <double>[1.0, -1.0]) {
+            //   runner.add(
+            //     scene3d.Node(
+            //       name: 'number_cloth_$horseNumber',
+            //       mesh: scene3d.Mesh(
+            //         _buildClothGeometry(
+            //           side: side,
+            //           sideOffset: clothSide,
+            //           centerHeight: clothCenterHeight,
+            //           centerZ: clothCenterZ,
+            //         ),
+            //         clothMaterial,
+            //       ),
+            //     ),
+            //   );
+            // }
+
+            // 先に入れ物をシーンに置く（骨の位置と向きを正しく測るため）
+            scene.add(runner);
+            horseNodes[horseNumber] = runner;
+
+            // ゼッケンを付ける胴の骨
+            final scene3d.Node? clothBone = _findNodeByName(model, clothBoneName);
+            if (clothBone == null) {
+              throw StateError('ゼッケンを付ける骨「$clothBoneName」がモデルの中に見つかりません');
+            }
+
+            // 骨の「止まっている時の位置と向き」を打ち消しておく。
+            // こうすると、ゼッケンは今までと同じ位置に現れて、骨が揺れた分だけ一緒に揺れる
+            final vm.Matrix4 clothToBone = vm.Matrix4.inverted(clothBone.globalTransform)
+                .multiplied(runner.globalTransform);
+
             for (final double side in <double>[1.0, -1.0]) {
-              runner.add(
+              clothBone.add(
                 scene3d.Node(
                   name: 'number_cloth_$horseNumber',
+                  localTransform: clothToBone.clone(),
                   mesh: scene3d.Mesh(
                     _buildClothGeometry(
                       side: side,
@@ -237,9 +274,6 @@ class _Race3dView extends HookWidget {
                 ),
               );
             }
-
-            scene.add(runner);
-            horseNodes[horseNumber] = runner;
 
             // 走る動き
             final scene3d.Animation? animation = model.findAnimationByName(runAnimationName);
@@ -896,4 +930,20 @@ Color _frameTextColor(int frame) {
     default:
       return Colors.white;
   }
+}
+
+//////////////////////////////////////
+
+/// モデルの中から、名前の一致するノード（骨など）を探す。見つからなければ null
+scene3d.Node? _findNodeByName(scene3d.Node node, String name) {
+  if (node.name == name) {
+    return node;
+  }
+  for (final scene3d.Node child in node.children) {
+    final scene3d.Node? found = _findNodeByName(child, name);
+    if (found != null) {
+      return found;
+    }
+  }
+  return null;
 }
