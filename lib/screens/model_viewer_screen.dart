@@ -30,6 +30,9 @@ class ModelViewerScreen extends HookWidget {
     /// 読み込んだモデルの大きさ（確かめる用）
     final ValueNotifier<String> boundsLabel = useState<String>('');
 
+    /// モデルの中の名前の一覧（骨を探す用）
+    final ValueNotifier<List<String>> nodeNames = useState<List<String>>(<String>[]);
+
     // 動きを1つだけ再生して、ほかは止める
     void playClip(String name) {
       for (final MapEntry<String, scene3d.AnimationClip> entry in clips.value.entries) {
@@ -59,6 +62,14 @@ class ModelViewerScreen extends HookWidget {
           // モデルを回転台に乗せて、回転台の方を回す
           turntable.add(model);
           scene.add(turntable);
+
+          // モデルの中の名前を、親子の深さ付きで一覧にする
+          final List<String> lines = <String>[];
+          _collectNodeNames(model, 0, lines);
+          nodeNames.value = lines;
+          for (final String line in lines) {
+            debugPrint('NODE: $line');
+          }
 
           final vm.Aabb3? bounds = model.combinedWorldBounds;
 
@@ -147,6 +158,20 @@ class ModelViewerScreen extends HookWidget {
               child: Text(boundsLabel.value, style: const TextStyle(color: Colors.white, fontSize: 12)),
             ),
           ),
+          // モデルの中の名前の一覧（右側。スクロールできる）
+          Positioned(
+            right: 8,
+            top: 8,
+            bottom: 8,
+            width: 260,
+            child: Container(
+              padding: const EdgeInsets.all(8),
+              color: Colors.black54,
+              child: SingleChildScrollView(
+                child: Text(nodeNames.value.join('\n'), style: const TextStyle(color: Colors.white, fontSize: 11)),
+              ),
+            ),
+          ),
         ],
       );
     }
@@ -178,5 +203,15 @@ class ModelViewerScreen extends HookWidget {
         ],
       ),
     );
+  }
+}
+
+/// モデルの中の名前を、親子の深さ（字下げ）付きで集める
+void _collectNodeNames(scene3d.Node node, int depth, List<String> lines) {
+  final String indent = '  ' * depth;
+  final String name = node.name.isEmpty ? '(名前なし)' : node.name;
+  lines.add('$indent$name');
+  for (final scene3d.Node child in node.children) {
+    _collectNodeNames(child, depth + 1, lines);
   }
 }
