@@ -188,3 +188,225 @@ class RacePositionCalculator {
     return tracks;
   }
 }
+
+/////////////////////////////
+
+/// 1頭分の、ある時刻の様子（内外の位置を決めるときに使う）
+typedef _RunnerState = ({int horseNumber, double distance, double speed});
+
+/// 全馬の「時刻（秒）→ 内ラチからの距離（m）」
+///
+/// 横の位置のデータはないので、各馬が進んだ距離から、それらしく見えるように決める演出。
+/// 0.1秒ごとの位置を最初にまとめて計算しておき、その間をつないで使う。
+class RaceLanePlan {
+  RaceLanePlan._(this._lanes);
+
+  /// 何秒ごとに位置を計算しておくか
+  static const double stepSeconds = 0.1;
+
+  /// 内ラチ沿いを走るときの、内ラチからの距離（m）
+  static const double railLaneMeters = 1.5;
+
+  /// 横に並んだときの、馬と馬の間（m）。横1頭分
+  static const double laneSpacingMeters = 1.6;
+
+  /// 前後の差がこれより小さいと、横に並んでいるとみなす（m）。約1馬身
+  static const double overlapMeters = 2.5;
+
+  /// 道中で、前の馬を抜きにかかって外へ出し始める前後の差（m）
+  static const double approachMeters = 4;
+
+  /// 最後の直線で、前の馬を抜きにかかって外へ出し始める前後の差（m）。外へ広がりやすくする
+  static const double homeStretchApproachMeters = 10;
+
+  /// スタートしてから、ゲートの位置のまま走る距離（m）
+  static const double gateFormationMeters = 50;
+
+  /// スタートしてから、内ラチ側へ寄り終わるまでの距離（m）
+  static const double breakAwayMeters = 200;
+
+  /// 内外へ動く速さ（m/秒）。一瞬で飛ばないように
+  static const double lateralSpeedMetersPerSecond = 1.5;
+
+  /// ゲートの位置：内ラチからの最初の余白（m）
+  static const double gateInnerMarginMeters = 2;
+
+  /// ゲートの位置：外ラチ側の余白（m）
+  static const double gateOuterMarginMeters = 3;
+
+  final Map<int, List<double>> _lanes;
+
+  /// 時刻 t（秒）のときの、内ラチからの距離（m）
+  double laneAt(int horseNumber, double t) {
+    final List<double>? samples = _lanes[horseNumber];
+
+    if (samples == null || samples.isEmpty) {
+      return railLaneMeters;
+    }
+
+    final double position = t / stepSeconds;
+
+    if (position <= 0) {
+      return samples.first;
+    }
+
+    if (position >= samples.length - 1) {
+      return samples.last;
+    }
+
+    final int index = position.floor();
+
+    final double fraction = position - index;
+
+    return samples[index] + (samples[index + 1] - samples[index]) * fraction;
+  }
+
+  /// ゲートの位置（馬番の順に、内から外へ並べる）
+  static double gateLane(int horseNumber, int numberOfHorses, double trackWidthMeters) {
+    final double usableWidth = trackWidthMeters - gateInnerMarginMeters - gateOuterMarginMeters;
+
+    final double step = usableWidth / math.max(numberOfHorses - 1, 1);
+
+    return gateInnerMarginMeters + (horseNumber - 1) * step;
+  }
+
+  /// 全馬の内外の位置を計算する
+  ///
+  /// [homeStretchMeters] は最後の直線の長さ（m）。[trackWidthMeters] は走路の幅（m）。
+  static RaceLanePlan build({
+    required List<HorseTrack> tracks,
+    required int numberOfHorses,
+    required double raceDistance,
+    required double homeStretchMeters,
+    required double trackWidthMeters,
+    required double endSeconds,
+  }) {
+    final Map<int, List<double>> lanes = <int, List<double>>{
+      for (final HorseTrack track in tracks) track.horse.horseNumber: <double>[],
+    };
+
+    // 今の内外の位置（最初はゲートの位置）
+    final Map<int, double> current = <int, double>{
+      for (final HorseTrack track in tracks)
+        track.horse.horseNumber: gateLane(track.horse.horseNumber, numberOfHorses, trackWidthMeters),
+    };
+
+    final double maxLane = trackWidthMeters - railLaneMeters;
+
+    const double maxMove = lateralSpeedMetersPerSecond * stepSeconds;
+
+    final int stepCount = (endSeconds / stepSeconds).ceil() + 1;
+
+    for (int step = 0; step < stepCount; step++) {
+      final double t = step * stepSeconds;
+
+      // 前を走っている馬から順に並べる
+      final List<_RunnerState> states =
+          tracks.map((HorseTrack track) {
+            final double distance = track.distanceAt(t);
+
+            final double speed = (track.distanceAt(t + stepSeconds) - distance) / stepSeconds;
+
+            return (horseNumber: track.horse.horseNumber, distance: distance, speed: speed);
+          }).toList()..sort((_RunnerState a, _RunnerState b) {
+            final int byDistance = b.distance.compareTo(a.distance);
+
+            return byDistance != 0 ? byDistance : a.horseNumber.compareTo(b.horseNumber);
+          });
+
+      final Map<int, double> next = <int, double>{};
+
+      for (int i = 0; i < states.length; i++) {
+        final _RunnerState runner = states[i];
+
+        final double previous = current[runner.horseNumber]!;
+
+        final double gate = gateLane(runner.horseNumber, numberOfHorses, trackWidthMeters);
+
+        double target;
+
+        if (runner.distance < gateFormationMeters) {
+          // スタート直後は、ゲートの位置のまま
+          target = gate;
+        } else {
+          // だんだん内ラチ側へ寄っていく
+          final double ratio = math.min(runner.distance / breakAwayMeters, 1);
+
+          final double base = gate * (1 - ratio) + railLaneMeters * ratio;
+
+          final bool onHomeStretch = raceDistance - runner.distance <= homeStretchMeters;
+
+          final double approach = onHomeStretch ? homeStretchApproachMeters : approachMeters;
+
+          double minimum = base;
+
+          // 横に並んでいる馬がいる所は通れない（内外の幅）
+          final List<({double from, double to})> blocked = <({double from, double to})>[];
+
+          // 前の馬（もう位置が決まっている馬）
+          for (int j = 0; j < i; j++) {
+            final _RunnerState ahead = states[j];
+
+            final double aheadLane = next[ahead.horseNumber]!;
+
+            final double gap = ahead.distance - runner.distance;
+
+            if (gap < overlapMeters) {
+              blocked.add((from: aheadLane - laneSpacingMeters, to: aheadLane + laneSpacingMeters));
+
+              // もともと外にいたなら、抜き終わるまで外のまま
+              if (previous > (current[ahead.horseNumber] ?? aheadLane)) {
+                minimum = math.max(minimum, aheadLane + laneSpacingMeters);
+              }
+            } else if (gap < approach && runner.speed > ahead.speed) {
+              // 後ろから速く迫っているときは、前の馬の外へ出す
+              minimum = math.max(minimum, aheadLane + laneSpacingMeters);
+            }
+          }
+
+          // 後ろの馬（まだ位置が決まっていない馬）で、横に並んでいて内側にいる馬
+          for (int j = i + 1; j < states.length; j++) {
+            final _RunnerState behind = states[j];
+
+            if (runner.distance - behind.distance >= overlapMeters) {
+              break;
+            }
+
+            final double behindLane = current[behind.horseNumber]!;
+
+            // 抜いた直後は、抜いた馬の外のまま（内へ切れ込まない）
+            if (previous > behindLane) {
+              minimum = math.max(minimum, behindLane + laneSpacingMeters);
+            }
+          }
+
+          // 通れない所を避けて、一番内の空いている所を探す
+          blocked.sort((({double from, double to}) a, ({double from, double to}) b) => a.from.compareTo(b.from));
+
+          target = minimum;
+
+          for (final ({double from, double to}) range in blocked) {
+            if (target > range.from && target < range.to) {
+              target = range.to;
+            }
+          }
+        }
+
+        target = target.clamp(railLaneMeters, maxLane);
+
+        // 少しずつ動かす
+        final double moved = previous + (target - previous).clamp(-maxMove, maxMove);
+
+        next[runner.horseNumber] = moved;
+      }
+
+      for (final MapEntry<int, double> entry in next.entries) {
+        current[entry.key] = entry.value;
+
+        lanes[entry.key]!.add(entry.value);
+      }
+    }
+
+    return RaceLanePlan._(lanes);
+  }
+}

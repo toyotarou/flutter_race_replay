@@ -225,6 +225,24 @@ class _Race3dView extends HookWidget {
         ? 1.0
         : tracks.map((HorseTrack track) => track.finishTime).reduce(math.max) + afterFinishSeconds;
 
+    // 全馬の内外の位置（進んだ距離から決める演出。最初にまとめて計算しておく）
+    final RaceLanePlan lanePlan = useMemoized(
+      () => RaceLanePlan.build(
+        tracks: tracks,
+
+        numberOfHorses: numberOfHorses,
+
+        raceDistance: raceDistance,
+
+        homeStretchMeters: course.finishLapPosition,
+
+        trackWidthMeters: trackWidthMeters,
+
+        endSeconds: endSeconds,
+      ),
+      <Object?>[tracks],
+    );
+
     final scene3d.Scene scene = useMemoized(() => scene3d.Scene());
 
     final Map<int, scene3d.Node> horseNodes = useMemoized(() => <int, scene3d.Node>{});
@@ -547,7 +565,8 @@ class _Race3dView extends HookWidget {
 
         raceDistance,
 
-        laneOffset: _laneOffsetFor(track.horse.horseNumber, numberOfHorses),
+        // laneOffset: _laneOffsetFor(track.horse.horseNumber, numberOfHorses),
+        laneOffset: lanePlan.laneAt(track.horse.horseNumber, currentSeconds),
       );
 
       final scene3d.Node? node = horseNodes[track.horse.horseNumber];
@@ -582,7 +601,8 @@ class _Race3dView extends HookWidget {
     ({vm.Vector3 eye, vm.Vector3 target}) buildCameraPose() {
       // 選んだ馬の視点
       if (focusedHorse != null && focusedDistance != null) {
-        final double lane = _laneOffsetFor(focusedHorse.horseNumber, numberOfHorses);
+        // final double lane = _laneOffsetFor(focusedHorse.horseNumber, numberOfHorses);
+        final double lane = lanePlan.laneAt(focusedHorse.horseNumber, currentSeconds);
 
         final CoursePoint eye = course.pointForRace(
           focusedDistance + riderEyeForwardMeters,
@@ -1268,18 +1288,19 @@ vm.Vector3 _toWorld(Offset point, double height) => vm.Vector3(point.dx, height,
 
 //////////////////////////////////////
 
-/// 馬番ごとに走る位置（内ラチからの距離）を固定する。仮の置き方
-double _laneOffsetFor(int horseNumber, int numberOfHorses) {
-  const double innerMargin = 2.0;
-
-  const double outerMargin = 3.0;
-
-  const double usableWidth = _Race3dView.trackWidthMeters - innerMargin - outerMargin;
-
-  final double step = usableWidth / math.max(numberOfHorses - 1, 1);
-
-  return innerMargin + (horseNumber - 1) * step;
-}
+// 馬番ごとに走る位置（内ラチからの距離）を固定する。仮の置き方
+// （RaceLanePlan で内外の位置を決めるようにしたので、使わなくなった）
+// double _laneOffsetFor(int horseNumber, int numberOfHorses) {
+//   const double innerMargin = 2.0;
+//
+//   const double outerMargin = 3.0;
+//
+//   const double usableWidth = _Race3dView.trackWidthMeters - innerMargin - outerMargin;
+//
+//   final double step = usableWidth / math.max(numberOfHorses - 1, 1);
+//
+//   return innerMargin + (horseNumber - 1) * step;
+// }
 
 //////////////////////////////////////
 
