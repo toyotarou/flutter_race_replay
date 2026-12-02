@@ -22,6 +22,12 @@ const String runAnimationName = 'Gallop';
 /// ダートの走路の見た目（Fragment Shader）
 const String dirtMaterialSourcePath = 'assets/materials/dirt_track.fmat';
 
+/// 芝（地面）の見た目（Fragment Shader）
+const String turfMaterialSourcePath = 'assets/materials/turf_ground.fmat';
+
+/// 空の見た目（Fragment Shader）
+const String skyMaterialSourcePath = 'assets/materials/race_sky.fmat';
+
 /// カメラの縦の視野角（ラジアン）。45度
 const double cameraFovRadians = 45 * math.pi / 180;
 
@@ -569,12 +575,26 @@ class _Race3dView extends HookWidget {
 
   /// 地面・走路・ラチ・ゴール板を作る
   Future<void> _buildCourse(scene3d.Scene scene, OvalCourseShape course) async {
-    // 地面（芝）
+    // 空（Fragment Shader で青空のグラデーション・雲・太陽を描く）
+    final scene3d.PreprocessedSky sky = await scene3d.loadFmatSky(skyMaterialSourcePath);
+    scene.skybox = scene3d.Skybox(sky);
+
+    // 地面（芝。単色だったものをコメントアウト）
+    // scene.add(
+    //   scene3d.Node(
+    //     name: 'ground',
+    //     localTransform: vm.Matrix4.translation(vm.Vector3(0, -0.05, 0)),
+    //     mesh: scene3d.Mesh(scene3d.PlaneGeometry(width: 1400, depth: 1000), _unlitMaterial(const Color(0xFF3E7D3A))),
+    //   ),
+    // );
+
+    // 地面（芝。Fragment Shader で刈り込みの縞とまだらを描く）
+    final scene3d.Material turfMaterial = await scene3d.loadFmatMaterial(turfMaterialSourcePath);
     scene.add(
       scene3d.Node(
         name: 'ground',
         localTransform: vm.Matrix4.translation(vm.Vector3(0, -0.05, 0)),
-        mesh: scene3d.Mesh(scene3d.PlaneGeometry(width: 1400, depth: 1000), _unlitMaterial(const Color(0xFF3E7D3A))),
+        mesh: scene3d.Mesh(scene3d.PlaneGeometry(width: 1400, depth: 1000), turfMaterial),
       ),
     );
 

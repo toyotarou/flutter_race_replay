@@ -1,0 +1,59 @@
+material {
+  name: "RaceSky",
+  parameters: [
+    { type: vec4, name: zenith_color, hint: source_color, default: [0.20, 0.42, 0.85, 1.0] },
+    { type: vec4, name: horizon_color, hint: source_color, default: [0.78, 0.88, 0.96, 1.0] },
+    { type: vec3, name: sun_direction, default: [0.3, 0.5, -0.6] },
+    { type: float, name: cloud_amount, default: 0.45 },
+  ],
+}
+
+sky {
+  // 0〜1 の値を、方向から決まった形で作る
+  float SkyHash(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+
+  // なめらかにつながる模様（雲用）
+  float SkyNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = SkyHash(i);
+    float b = SkyHash(i + vec2(1.0, 0.0));
+    float c = SkyHash(i + vec2(0.0, 1.0));
+    float d = SkyHash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  }
+
+  vec3 Sky(vec3 direction) {
+    vec3 dir = normalize(direction);
+    float up = clamp(dir.y, 0.0, 1.0);
+
+    // 地平線（淡い水色）から真上（濃い青）へのグラデーション
+    vec3 color = mix(material_params.horizon_color.rgb, material_params.zenith_color.rgb, pow(up, 0.5));
+
+    // 地平線より下は、地平線の色を少し暗くしたもの（地面に隠れてほとんど見えない）
+    if (dir.y < 0.0) {
+      color = material_params.horizon_color.rgb * 0.8;
+    }
+
+    // 雲（空を平らな天井とみなして、そこに模様を描く）
+    if (dir.y > 0.02) {
+      vec2 uv = dir.xz / dir.y * 1.5;
+      float n = SkyNoise(uv) * 0.6 + SkyNoise(uv * 2.3) * 0.3 + SkyNoise(uv * 5.1) * 0.1;
+      float cloud = smoothstep(1.0 - material_params.cloud_amount, 1.0, n);
+      cloud *= smoothstep(0.02, 0.25, dir.y);
+      color = mix(color, vec3(1.0), cloud * 0.85);
+    }
+
+    // 太陽（まぶしい円と、その周りのぼんやりした光）
+    vec3 sunDir = normalize(material_params.sun_direction);
+    float sun = max(dot(dir, sunDir), 0.0);
+    color += vec3(1.0, 0.92, 0.75) * (pow(sun, 900.0) * 10.0 + pow(sun, 16.0) * 0.25);
+
+    return color;
+  }
+}
