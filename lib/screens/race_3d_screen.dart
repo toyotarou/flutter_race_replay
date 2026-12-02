@@ -38,15 +38,84 @@ class Race3dScreen extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final AsyncValue<RaceReplay> raceAsync = ref.watch(raceReplayProvider(fullRaceAssetPath));
+    // final AsyncValue<RaceReplay> raceAsync = ref.watch(raceReplayProvider(fullRaceAssetPath));
 
+    /// 読み込むレースのファイル（全データ／最低限データ）
+    final ValueNotifier<String> assetPath = useState(fullRaceAssetPath);
+
+    final AsyncValue<RaceReplay> raceAsync = ref.watch(raceReplayProvider(assetPath.value));
+
+    // 全データと最低限データの切り替え（上のバーの左に置く）
+    final Widget dataSelector = SegmentedButton<String>(
+      segments: const <ButtonSegment<String>>[
+        // ignore: always_specify_types
+        ButtonSegment(value: fullRaceAssetPath, label: Text('全データ')),
+
+        // ignore: always_specify_types
+        ButtonSegment(value: minimumRaceAssetPath, label: Text('最低限')),
+      ],
+
+      selected: <String>{assetPath.value},
+
+      showSelectedIcon: false,
+
+      onSelectionChanged: (Set<String> selection) => assetPath.value = selection.first,
+    );
+
+    // 読み込み中・失敗のときも、戻るボタンと切り替えは出しておく
+    Widget messageView(Widget message) {
+      return Stack(
+        children: <Widget>[
+          Positioned.fill(child: Center(child: message)),
+
+          SafeArea(
+            child: Align(
+              alignment: Alignment.topLeft,
+
+              child: Container(
+                padding: const EdgeInsets.only(right: 8),
+
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.75),
+
+                  borderRadius: BorderRadius.circular(12),
+                ),
+
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+
+                  children: <Widget>[
+                    IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => context.pop()),
+
+                    dataSelector,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    // return Scaffold(
+    //   body: raceAsync.when(
+    //     loading: () => const Center(child: CircularProgressIndicator()),
+    //
+    //     error: (Object error, StackTrace stack) => Center(child: Text('読み込みに失敗しました\n$error')),
+    //
+    //     data: (RaceReplay race) => _Race3dView(race: race),
+    //   ),
+    // );
     return Scaffold(
       body: raceAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => messageView(const CircularProgressIndicator()),
 
-        error: (Object error, StackTrace stack) => Center(child: Text('読み込みに失敗しました\n$error')),
+        error: (Object error, StackTrace stack) => messageView(Text('読み込みに失敗しました\n$error')),
 
-        data: (RaceReplay race) => _Race3dView(race: race),
+        // ファイルを切り替えたら、3Dの場面を作り直す（key を変えると新しく作られる）
+        data: (RaceReplay race) =>
+            // ignore: always_specify_types
+            _Race3dView(key: ValueKey(assetPath.value), race: race, dataSelector: dataSelector),
       ),
     );
   }
@@ -55,9 +124,13 @@ class Race3dScreen extends HookConsumerWidget {
 //////////////////////////////////////
 
 class _Race3dView extends HookWidget {
-  const _Race3dView({required this.race});
+  // const _Race3dView({required this.race});
+  const _Race3dView({super.key, required this.race, required this.dataSelector});
 
   final RaceReplay race;
+
+  /// 全データと最低限データの切り替え（上のバーの左に置く）
+  final Widget dataSelector;
 
   /// ゴール後も走らせておく時間（秒）
   static const double afterFinishSeconds = 3;
@@ -603,6 +676,8 @@ class _Race3dView extends HookWidget {
                   child: Row(
                     children: <Widget>[
                       IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => context.pop()),
+
+                      dataSelector,
 
                       Expanded(
                         child: _HorseSelectBar(
