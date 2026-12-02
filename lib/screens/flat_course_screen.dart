@@ -239,7 +239,8 @@ class _RaceReplayView extends HookWidget {
         Positioned.fill(
           child: CustomPaint(
             painter: _FlatCoursePainter(
-              course: OvalCourseShape.kyotoDirt,
+              // course: OvalCourseShape.kyotoDirt,
+              course: OvalCourseShape.forRace(race.venue, race.surface),
 
               tracks: tracks,
 
