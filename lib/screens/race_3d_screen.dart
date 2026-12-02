@@ -97,10 +97,12 @@ class _Race3dView extends HookWidget {
   static const double chaseLookAheadMeters = 8;
 
   /// 馬の視点：目の高さ（m）
-  static const double riderEyeHeightMeters = 1.8;
+  //  static const double riderEyeHeightMeters = 1.8;
+  static const double riderEyeHeightMeters = 2.7;
 
   /// 馬の視点：馬の中心からどれだけ前に目を置くか（m）
-  static const double riderEyeForwardMeters = 1.5;
+  //  static const double riderEyeForwardMeters = 1.5;
+  static const double riderEyeForwardMeters = 0.4;
 
   /// 馬の視点：どれだけ先を見るか（m）
   static const double riderLookAheadMeters = 25;
