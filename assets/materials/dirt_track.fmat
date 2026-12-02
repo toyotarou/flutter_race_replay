@@ -1,0 +1,55 @@
+material {
+  name: "DirtTrack",
+  shading_model: lit,
+  parameters: [
+    { type: vec4, name: sand_color, hint: source_color, default: [0.69, 0.53, 0.31, 1.0] },
+    { type: float, name: patch_strength, default: 0.35 },
+    { type: float, name: grain_strength, default: 0.14 },
+  ],
+}
+
+fragment {
+  // 0〜1 の値を、場所から決まった形で作る（同じ場所なら毎回同じ値）
+  float DirtHash(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+
+  // なめらかにつながる模様（まだら用）
+  float DirtNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = DirtHash(i);
+    float b = DirtHash(i + vec2(1.0, 0.0));
+    float c = DirtHash(i + vec2(0.0, 1.0));
+    float d = DirtHash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  }
+
+  void Surface(inout MaterialInputs material) {
+    vec2 p = GetWorldPosition().xz;
+
+    // 大きなまだら（数m〜十数mの濃淡）
+    float patches = DirtNoise(p * 0.12) * 0.6 + DirtNoise(p * 0.5) * 0.4;
+
+    // 細かい粒（約5cm）。遠くでは粒が画面の点より細かくなってちらつくので薄くする
+    vec2 grainCell = p * 20.0;
+    float grainSize = length(fwidth(grainCell));
+    float grainFade = 1.0 - smoothstep(0.5, 1.5, grainSize);
+    float grain = (DirtHash(floor(grainCell)) - 0.5) * grainFade;
+
+    vec3 color = material_params.sand_color.rgb;
+    color *= 1.0 + (patches - 0.5) * 2.0 * material_params.patch_strength;
+    color *= 1.0 + grain * 2.0 * material_params.grain_strength;
+
+    material.base_color = vec4(color, 1.0);
+    material.normal = GetWorldNormal();
+    material.emissive = vec3(0.0);
+    material.metallic = 0.0;
+    material.roughness = 0.95;
+    material.occlusion = 1.0;
+    PrepareMaterial(material);
+  }
+}

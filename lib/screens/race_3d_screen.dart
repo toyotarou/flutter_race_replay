@@ -19,6 +19,9 @@ const String runnerModelSourcePath = 'assets/models/WhiteHorse.glb';
 /// 走らせるときに再生する動きの名前
 const String runAnimationName = 'Gallop';
 
+/// ダートの走路の見た目（Fragment Shader）
+const String dirtMaterialSourcePath = 'assets/materials/dirt_track.fmat';
+
 /// カメラの縦の視野角（ラジアン）。45度
 const double cameraFovRadians = 45 * math.pi / 180;
 
@@ -142,7 +145,11 @@ class _Race3dView extends HookWidget {
             return;
           }
 
-          _buildCourse(scene, course);
+          //          _buildCourse(scene, course);
+          await _buildCourse(scene, course);
+          if (disposed) {
+            return;
+          }
 
           for (final HorseTrack track in tracks) {
             final int horseNumber = track.horse.horseNumber;
@@ -561,7 +568,7 @@ class _Race3dView extends HookWidget {
   }
 
   /// 地面・走路・ラチ・ゴール板を作る
-  void _buildCourse(scene3d.Scene scene, OvalCourseShape course) {
+  Future<void> _buildCourse(scene3d.Scene scene, OvalCourseShape course) async {
     // 地面（芝）
     scene.add(
       scene3d.Node(
@@ -571,11 +578,20 @@ class _Race3dView extends HookWidget {
       ),
     );
 
-    // ダートの走路
+    // ダートの走路（単色だったものをコメントアウト）
+    // scene.add(
+    //   scene3d.Node(
+    //     name: 'dirt_track',
+    //     mesh: scene3d.Mesh(_buildBandGeometry(course, 0, trackWidthMeters), _unlitMaterial(const Color(0xFFB08850))),
+    //   ),
+    // );
+
+    // ダートの走路（Fragment Shader で砂のまだらと細かい粒を描く）
+    final scene3d.Material dirtMaterial = await scene3d.loadFmatMaterial(dirtMaterialSourcePath);
     scene.add(
       scene3d.Node(
         name: 'dirt_track',
-        mesh: scene3d.Mesh(_buildBandGeometry(course, 0, trackWidthMeters), _unlitMaterial(const Color(0xFFB08850))),
+        mesh: scene3d.Mesh(_buildBandGeometry(course, 0, trackWidthMeters), dirtMaterial),
       ),
     );
 
