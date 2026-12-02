@@ -26,11 +26,14 @@ final FutureProviderFamily<RaceReplay, String> raceReplayProvider = FutureProvid
   String assetPath,
 ) async {
   final String text = await rootBundle.loadString(assetPath);
+
   // ignore: always_specify_types
   final json = jsonDecode(text);
+
   if (json is! Map<String, dynamic>) {
     throw const FormatException('レースのデータの形が正しくありません');
   }
+
   return RaceReplay.fromJson(json);
 });
 
@@ -43,43 +46,75 @@ class FlatCourseScreen extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ValueNotifier<String> assetPath = useState(fullRaceAssetPath);
+
     final AsyncValue<RaceReplay> raceAsync = ref.watch(raceReplayProvider(assetPath.value));
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('レース展開（平面）'),
+    // 上の右側に置く操作（データの切り替えと、3D画面へ）
+    final Widget headerActions = Row(
+      mainAxisSize: MainAxisSize.min,
 
-        actions: <Widget>[
-          TextButton(onPressed: () => context.push('/race3d'), child: const Text('3D再生')),
-          TextButton(onPressed: () => context.push('/model'), child: const Text('3D確認')),
-        ],
-      ),
+      children: <Widget>[
+        SegmentedButton<String>(
+          segments: const <ButtonSegment<String>>[
+            // ignore: always_specify_types
+            ButtonSegment(value: fullRaceAssetPath, label: Text('全データ')),
 
-      body: Column(
+            // ignore: always_specify_types
+            ButtonSegment(value: minimumRaceAssetPath, label: Text('最低限データ')),
+          ],
+
+          selected: <String>{assetPath.value},
+
+          showSelectedIcon: false,
+
+          onSelectionChanged: (Set<String> selection) => assetPath.value = selection.first,
+        ),
+
+        const SizedBox(width: 8),
+
+        TextButton(onPressed: () => context.push('/race3d'), child: const Text('3D再生')),
+
+        TextButton(onPressed: () => context.push('/model'), child: const Text('3D確認')),
+      ],
+    );
+
+    // 読み込み中・失敗のときも、上の操作は出しておく
+    Widget messageView(Widget message) {
+      return Stack(
         children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: SegmentedButton<String>(
-              segments: const <ButtonSegment<String>>[
-                // ignore: always_specify_types
-                ButtonSegment(value: fullRaceAssetPath, label: Text('全データ')),
-                // ignore: always_specify_types
-                ButtonSegment(value: minimumRaceAssetPath, label: Text('最低限データ')),
-              ],
-              selected: <String>{assetPath.value},
-              showSelectedIcon: false,
-              onSelectionChanged: (Set<String> selection) => assetPath.value = selection.first,
-            ),
-          ),
-          Expanded(
-            child: raceAsync.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (Object error, StackTrace stack) => Center(child: Text('読み込みに失敗しました\n$error')),
-              // ignore: always_specify_types
-              data: (RaceReplay race) => _RaceReplayView(key: ValueKey(assetPath.value), race: race),
+          Positioned.fill(child: Center(child: message)),
+
+          SafeArea(
+            child: Align(
+              alignment: Alignment.topRight,
+
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+
+                child: Container(
+                  padding: const EdgeInsets.all(4),
+
+                  decoration: BoxDecoration(color: _RaceReplayView.panelColor, borderRadius: BorderRadius.circular(12)),
+
+                  child: headerActions,
+                ),
+              ),
             ),
           ),
         ],
+      );
+    }
+
+    // 画面の縦が狭いので、上のバーはやめて、操作はレースの上に重ねる
+    return Scaffold(
+      body: raceAsync.when(
+        loading: () => messageView(const CircularProgressIndicator()),
+
+        error: (Object error, StackTrace stack) => messageView(Text('読み込みに失敗しました\n$error')),
+
+        data: (RaceReplay race) =>
+            // ignore: always_specify_types
+            _RaceReplayView(key: ValueKey(assetPath.value), race: race, headerActions: headerActions),
       ),
     );
   }
@@ -88,9 +123,15 @@ class FlatCourseScreen extends HookConsumerWidget {
 /////////////////////////////////////////////
 
 class _RaceReplayView extends HookWidget {
-  const _RaceReplayView({super.key, required this.race});
+  const _RaceReplayView({super.key, required this.race, required this.headerActions});
 
   final RaceReplay race;
+
+  /// 上の右側に置く操作（データの切り替えと、3D画面へ）
+  final Widget headerActions;
+
+  /// 重ねる操作パネルの色（下のコースが少し透ける）
+  static final Color panelColor = Colors.white.withValues(alpha: 0.75);
 
   /// ゴール後も走らせておく時間（秒）
   static const double afterFinishSeconds = 3;
@@ -98,6 +139,7 @@ class _RaceReplayView extends HookWidget {
   @override
   Widget build(BuildContext context) {
     final List<HorseTrack> tracks = useMemoized(() => RacePositionCalculator.build(race), <Object?>[race]);
+
     final double endSeconds = tracks.isEmpty
         ? 1.0
         : tracks.map((HorseTrack track) => track.finishTime).reduce(math.max) + afterFinishSeconds;
@@ -105,8 +147,11 @@ class _RaceReplayView extends HookWidget {
     final AnimationController controller = useAnimationController(
       duration: Duration(milliseconds: (endSeconds * 1000).round()),
     );
+
     final double progress = useAnimation(controller);
+
     final ValueNotifier<bool> playing = useState(false);
+
     final ValueNotifier<double> playbackSpeed = useState(1.0);
 
     useEffect(() {
@@ -117,6 +162,7 @@ class _RaceReplayView extends HookWidget {
       }
 
       controller.addStatusListener(onStatus);
+
       return () => controller.removeStatusListener(onStatus);
     }, <Object?>[controller]);
 
@@ -124,30 +170,39 @@ class _RaceReplayView extends HookWidget {
       if (controller.value >= 1) {
         controller.value = 0;
       }
+
       controller.forward();
+
       playing.value = true;
     }
 
     void pause() {
       controller.stop();
+
       playing.value = false;
     }
 
     void reset() {
       controller.stop();
+
       controller.value = 0;
+
       playing.value = false;
     }
 
     void seek(double value) {
       controller.stop();
+
       controller.value = value;
+
       playing.value = false;
     }
 
     void changeSpeed(double speed) {
       playbackSpeed.value = speed;
+
       controller.duration = Duration(milliseconds: (endSeconds * 1000 / speed).round());
+
       if (playing.value) {
         controller.forward();
       }
@@ -167,6 +222,7 @@ class _RaceReplayView extends HookWidget {
     final List<HorseResult> topThree =
         race.horses.where((HorseResult horse) => horse.finishingPosition >= 1 && horse.finishingPosition <= 3).toList()
           ..sort((HorseResult a, HorseResult b) => a.finishingPosition.compareTo(b.finishingPosition));
+
     final String topThreeLabel = topThree
         .map(
           (HorseResult horse) =>
@@ -175,66 +231,127 @@ class _RaceReplayView extends HookWidget {
         )
         .join('　');
 
-    return Column(
+    final BoxDecoration panelDecoration = BoxDecoration(color: panelColor, borderRadius: BorderRadius.circular(12));
+
+    // コースを画面いっぱいに描いて、操作は上と下に重ねる
+    return Stack(
       children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.all(8),
-          child: Column(
-            children: <Widget>[
-              Text(
-                '${race.raceDate} ${race.venue}${race.raceNumber}R ${race.raceName}'
-                '（$surfaceLabel${race.distanceMeters}m$conditionLabel）',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              if (topThreeLabel.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(topThreeLabel, style: Theme.of(context).textTheme.bodyMedium),
-                ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: SizedBox.expand(
-            child: CustomPaint(
-              painter: _FlatCoursePainter(
-                course: OvalCourseShape.kyotoDirt,
-                tracks: tracks,
-                raceDistance: race.distanceMeters.toDouble(),
-                currentSeconds: currentSeconds,
-                numberOfHorses: race.horses.length,
-              ),
+        Positioned.fill(
+          child: CustomPaint(
+            painter: _FlatCoursePainter(
+              course: OvalCourseShape.kyotoDirt,
+
+              tracks: tracks,
+
+              raceDistance: race.distanceMeters.toDouble(),
+
+              currentSeconds: currentSeconds,
+
+              numberOfHorses: race.horses.length,
             ),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.all(8),
-          child: Row(
-            children: <Widget>[
-              FilledButton(onPressed: playing.value ? pause : play, child: Text(playing.value ? '一時停止' : '再生')),
-              const SizedBox(width: 8),
-              OutlinedButton(onPressed: reset, child: const Text('最初から')),
-              const SizedBox(width: 8),
-              SegmentedButton<double>(
-                segments: const <ButtonSegment<double>>[
-                  // ignore: always_specify_types
-                  ButtonSegment(value: 1, label: Text('×1')),
-                  // ignore: always_specify_types
-                  ButtonSegment(value: 2, label: Text('×2')),
-                  // ignore: always_specify_types
-                  ButtonSegment(value: 4, label: Text('×4')),
-                  // ignore: always_specify_types
-                  ButtonSegment(value: 8, label: Text('×8')),
-                ],
-                selected: <double>{playbackSpeed.value},
-                showSelectedIcon: false,
-                onSelectionChanged: (Set<double> selection) => changeSpeed(selection.first),
-              ),
-              Expanded(
-                child: Slider(value: progress, onChanged: seek),
-              ),
-              SizedBox(width: 80, child: Text('${currentSeconds.toStringAsFixed(1)} 秒', textAlign: TextAlign.right)),
-            ],
+
+        SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+
+            child: Column(
+              children: <Widget>[
+                // 上：レース名・1〜3着・操作
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+
+                  decoration: panelDecoration,
+
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+
+                          mainAxisSize: MainAxisSize.min,
+
+                          children: <Widget>[
+                            Text(
+                              '${race.raceDate} ${race.venue}${race.raceNumber}R ${race.raceName}'
+                              '（$surfaceLabel${race.distanceMeters}m$conditionLabel）',
+                              style: Theme.of(context).textTheme.titleSmall,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+
+                            if (topThreeLabel.isNotEmpty)
+                              Text(
+                                topThreeLabel,
+                                style: Theme.of(context).textTheme.bodySmall,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                          ],
+                        ),
+                      ),
+
+                      const SizedBox(width: 8),
+
+                      headerActions,
+                    ],
+                  ),
+                ),
+
+                const Spacer(),
+
+                // 下：再生の操作
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+
+                  decoration: panelDecoration,
+
+                  child: Row(
+                    children: <Widget>[
+                      FilledButton(onPressed: playing.value ? pause : play, child: Text(playing.value ? '一時停止' : '再生')),
+
+                      const SizedBox(width: 8),
+
+                      OutlinedButton(onPressed: reset, child: const Text('最初から')),
+
+                      const SizedBox(width: 8),
+
+                      SegmentedButton<double>(
+                        segments: const <ButtonSegment<double>>[
+                          // ignore: always_specify_types
+                          ButtonSegment(value: 1, label: Text('×1')),
+
+                          // ignore: always_specify_types
+                          ButtonSegment(value: 2, label: Text('×2')),
+
+                          // ignore: always_specify_types
+                          ButtonSegment(value: 4, label: Text('×4')),
+
+                          // ignore: always_specify_types
+                          ButtonSegment(value: 8, label: Text('×8')),
+                        ],
+
+                        selected: <double>{playbackSpeed.value},
+
+                        showSelectedIcon: false,
+
+                        onSelectionChanged: (Set<double> selection) => changeSpeed(selection.first),
+                      ),
+
+                      Expanded(
+                        child: Slider(value: progress, onChanged: seek),
+                      ),
+
+                      SizedBox(
+                        width: 80,
+                        child: Text('${currentSeconds.toStringAsFixed(1)} 秒', textAlign: TextAlign.right),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -254,9 +371,13 @@ class _FlatCoursePainter extends CustomPainter {
   });
 
   final OvalCourseShape course;
+
   final List<HorseTrack> tracks;
+
   final double raceDistance;
+
   final double currentSeconds;
+
   final int numberOfHorses;
 
   /// コースの幅（m）。見やすくするため実際より太くしている
@@ -274,11 +395,15 @@ class _FlatCoursePainter extends CustomPainter {
     canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFF3E7D3A));
 
     final Rect bounds = course.bounds(margin: trackWidthMeters + 10);
+
     final double scale = math.min(size.width / bounds.width, size.height / bounds.height);
 
     canvas.save();
+
     canvas.translate(size.width / 2, size.height / 2);
+
     canvas.scale(scale);
+
     canvas.translate(-bounds.center.dx, -bounds.center.dy);
 
     // ダートの走路
@@ -295,15 +420,21 @@ class _FlatCoursePainter extends CustomPainter {
       ..color = Colors.white
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5 / scale;
+
     canvas.drawPath(course.buildLanePath(0), railPaint);
+
     canvas.drawPath(course.buildLanePath(trackWidthMeters), railPaint);
 
     // ゴール板
     final Offset finishInner = course.pointAtLap(course.finishLapPosition).position;
+
     final Offset finishOuter = course.pointAtLap(course.finishLapPosition, laneOffset: trackWidthMeters).position;
+
     canvas.drawLine(
       finishInner,
+
       finishOuter,
+
       Paint()
         ..color = Colors.red
         ..strokeWidth = 3 / scale,
@@ -311,17 +442,23 @@ class _FlatCoursePainter extends CustomPainter {
 
     // 馬（後ろの馬から描いて、前の馬を上に重ねる）
     final double radius = math.max(horseRadiusMeters, minimumHorseRadiusPixels / scale);
+
     final List<HorseTrack> runners = tracks.toList()
       ..sort((HorseTrack a, HorseTrack b) => a.distanceAt(currentSeconds).compareTo(b.distanceAt(currentSeconds)));
 
     for (final HorseTrack track in runners) {
       final int horseNumber = track.horse.horseNumber;
+
       final double laneOffset = _laneOffsetFor(horseNumber);
+
       final double distance = track.distanceAt(currentSeconds);
+
       final Offset point = course.pointForRace(distance, raceDistance, laneOffset: laneOffset).position;
 
       final int frame = _frameNumber(horseNumber, numberOfHorses);
+
       canvas.drawCircle(point, radius, Paint()..color = _frameColor(frame));
+
       canvas.drawCircle(
         point,
         radius,
@@ -336,8 +473,10 @@ class _FlatCoursePainter extends CustomPainter {
           text: '$horseNumber',
           style: TextStyle(color: _frameTextColor(frame), fontSize: radius * 1.2, fontWeight: FontWeight.bold),
         ),
+
         textDirection: TextDirection.ltr,
       )..layout();
+
       textPainter.paint(canvas, point - Offset(textPainter.width / 2, textPainter.height / 2));
     }
 
@@ -347,16 +486,19 @@ class _FlatCoursePainter extends CustomPainter {
   /// 馬番ごとに走る位置（内ラチからの距離）を固定する。仮の置き方
   double _laneOffsetFor(int horseNumber) {
     const double innerMargin = 3.0;
+
     const double outerMargin = 3.0;
+
     const double usableWidth = trackWidthMeters - innerMargin - outerMargin;
+
     final double step = usableWidth / math.max(numberOfHorses - 1, 1);
+
     return innerMargin + (horseNumber - 1) * step;
   }
 
   @override
-  bool shouldRepaint(covariant _FlatCoursePainter oldDelegate) {
-    return oldDelegate.currentSeconds != currentSeconds || oldDelegate.tracks != tracks;
-  }
+  bool shouldRepaint(covariant _FlatCoursePainter oldDelegate) =>
+      oldDelegate.currentSeconds != currentSeconds || oldDelegate.tracks != tracks;
 }
 
 /////////////////////////////////////////////
@@ -366,11 +508,15 @@ int _frameNumber(int horseNumber, int numberOfHorses) {
   if (numberOfHorses <= 8) {
     return horseNumber.clamp(1, 8);
   }
+
   final int singleFrames = math.max(16 - numberOfHorses, 0);
+
   if (horseNumber <= singleFrames) {
     return horseNumber;
   }
+
   final int frame = singleFrames + ((horseNumber - singleFrames + 1) ~/ 2);
+
   return frame.clamp(1, 8);
 }
 
