@@ -32,6 +32,9 @@ const String skyMaterialSourcePath = 'assets/materials/race_sky.fmat';
 /// カメラの縦の視野角（ラジアン）。45度
 const double cameraFovRadians = 45 * math.pi / 180;
 
+/// 黒馬で走らせる馬番（お試し。レース選択ができたら、馬から検索した馬にする）
+const int trialBlackHorseNumber = 2;
+
 /// 段階2：3Dのコースで走らせる画面
 class Race3dScreen extends HookConsumerWidget {
   const Race3dScreen({super.key});
@@ -115,7 +118,13 @@ class Race3dScreen extends HookConsumerWidget {
         // ファイルを切り替えたら、3Dの場面を作り直す（key を変えると新しく作られる）
         data: (RaceReplay race) =>
             // ignore: always_specify_types
-            _Race3dView(key: ValueKey(assetPath.value), race: race, dataSelector: dataSelector),
+            _Race3dView(
+              // ignore: always_specify_types
+              key: ValueKey(assetPath.value),
+              race: race,
+              dataSelector: dataSelector,
+              blackHorseNumber: trialBlackHorseNumber,
+            ),
       ),
     );
   }
@@ -125,9 +134,13 @@ class Race3dScreen extends HookConsumerWidget {
 
 class _Race3dView extends HookWidget {
   // const _Race3dView({required this.race});
-  const _Race3dView({super.key, required this.race, required this.dataSelector});
+  // const _Race3dView({super.key, required this.race, required this.dataSelector});
+  const _Race3dView({super.key, required this.race, required this.dataSelector, this.blackHorseNumber});
 
   final RaceReplay race;
+
+  /// 黒馬で走らせる馬番（null なら全頭白馬）
+  final int? blackHorseNumber;
 
   /// 全データと最低限データの切り替え（上のバーの左に置く）
   final Widget dataSelector;
@@ -168,6 +181,21 @@ class _Race3dView extends HookWidget {
 
   /// ゼッケンを付ける骨の名前（白馬のモデルの胴の真ん中の骨）
   static const String clothBoneName = 'Torso';
+
+  /// 黒馬にするときの、部位ごとの色（モデルの中の色の名前 → 色）。ひづめと目は白馬のまま
+  static final Map<String, vm.Vector4> blackHorseColors = <String, vm.Vector4>{
+    // 体
+    'Main': vm.Vector4(0.02, 0.02, 0.02, 1),
+
+    // 体の明るい所
+    'Main_Light': vm.Vector4(0.05, 0.05, 0.05, 1),
+
+    // たてがみ・尾
+    'Hair': vm.Vector4(0.01, 0.01, 0.01, 1),
+
+    // 鼻先
+    'Muzzle': vm.Vector4(0.08, 0.07, 0.07, 1),
+  };
 
   /// 追走カメラ：先頭からどれだけ後ろに置くか（m）
   static const double chaseBehindMeters = 35;
@@ -314,6 +342,11 @@ class _Race3dView extends HookWidget {
 
             if (disposed) {
               return;
+            }
+
+            // 選ばれた馬だけ、毛の色を黒に塗りかえる
+            if (horseNumber == blackHorseNumber) {
+              _paintBlackHorse(model);
             }
 
             double modelScale = fallbackModelScale;
@@ -1182,6 +1215,36 @@ class _Race3dView extends HookWidget {
     final ui.Picture picture = recorder.endRecording();
 
     return picture.toImage(imageWidth, imageHeight);
+  }
+
+  /// モデルの毛の色を、黒馬の色に塗りかえる（子どものノードもすべて）
+  void _paintBlackHorse(scene3d.Node node) {
+    final scene3d.Mesh? mesh = node.mesh;
+
+    if (mesh != null) {
+      for (final scene3d.MeshPrimitive primitive in mesh.primitives) {
+        final scene3d.Material material = primitive.material;
+
+        if (material is! scene3d.PhysicallyBasedMaterial) {
+          continue;
+        }
+
+        final vm.Vector4? color = blackHorseColors[material.name];
+
+        if (color == null) {
+          continue;
+        }
+
+        // ほかの馬と色の入れ物を共有していても白馬まで黒くならないように、新しく作って差しかえる
+        primitive.material = scene3d.PhysicallyBasedMaterial()
+          ..name = material.name
+          ..baseColorFactor = color
+          ..metallicFactor = material.metallicFactor
+          ..roughnessFactor = material.roughnessFactor;
+      }
+    }
+
+    node.children.forEach(_paintBlackHorse);
   }
 
   /// 光の当たり方に関係なく、その色のまま見える材質
