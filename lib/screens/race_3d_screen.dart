@@ -73,6 +73,18 @@ class _Race3dView extends HookWidget {
   /// 追走カメラ：先頭からどれだけ先を見るか（m）
   static const double chaseLookAheadMeters = 8;
 
+  /// 馬の視点：目の高さ（m）
+  static const double riderEyeHeightMeters = 1.8;
+
+  /// 馬の視点：馬の中心からどれだけ前に目を置くか（m）
+  static const double riderEyeForwardMeters = 1.5;
+
+  /// 馬の視点：どれだけ先を見るか（m）
+  static const double riderLookAheadMeters = 25;
+
+  /// 馬の視点：見ている先の高さ（m）
+  static const double riderLookHeightMeters = 1.2;
+
   @override
   Widget build(BuildContext context) {
     const OvalCourseShape course = OvalCourseShape.kyotoDirt;
@@ -90,6 +102,9 @@ class _Race3dView extends HookWidget {
     final ValueNotifier<bool> ready = useState(false);
     final ValueNotifier<String?> errorMessage = useState<String?>(null);
     final ValueNotifier<bool> overheadView = useState(false);
+
+    /// 視点にしている馬の馬番（null は先頭を追いかける）
+    final ValueNotifier<int?> focusedHorseNumber = useState<int?>(null);
 
     // コースとキツネを作る
     useEffect(() {
@@ -248,14 +263,35 @@ class _Race3dView extends HookWidget {
       }
     }
 
+    void selectHorse(int? horseNumber) {
+      focusedHorseNumber.value = horseNumber;
+      if (horseNumber != null) {
+        overheadView.value = false;
+      }
+    }
+
+    void changeOverhead(bool overhead) {
+      overheadView.value = overhead;
+      if (overhead) {
+        focusedHorseNumber.value = null;
+      }
+    }
+
     // 今の時刻の、各馬の位置と向き
     final double currentSeconds = progress * endSeconds;
     double leaderDistance = 0.0;
+    double? focusedDistance;
+    HorseResult? focusedHorse;
     final List<({double distance, HorseTrack track})> standings = <({HorseTrack track, double distance})>[];
     for (final HorseTrack track in tracks) {
       final double distance = track.distanceAt(currentSeconds);
       leaderDistance = math.max(leaderDistance, distance);
       standings.add((track: track, distance: distance));
+
+      if (track.horse.horseNumber == focusedHorseNumber.value) {
+        focusedDistance = distance;
+        focusedHorse = track.horse;
+      }
 
       final scene3d.Node? node = horseNodes[track.horse.horseNumber];
       if (node != null) {
@@ -266,7 +302,7 @@ class _Race3dView extends HookWidget {
         );
         // node.position = _toWorld(point.position, horseRadiusMeters);
         node.position = _toWorld(point.position, 0);
-        // モデルの前（+Z）を、進む向きに合わせる
+        // モデルの前を、進む向きに合わせる（このキツネは -Z が前）
         node.rotation = vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), point.headingRadians - math.pi / 2);
       }
     }
@@ -277,9 +313,32 @@ class _Race3dView extends HookWidget {
 
     // カメラ
     scene3d.Camera buildCamera() {
+      // 選んだ馬の視点
+      if (focusedHorse != null && focusedDistance != null) {
+        final double lane = _laneOffsetFor(focusedHorse.horseNumber, numberOfHorses);
+        final CoursePoint eye = course.pointForRace(
+          focusedDistance + riderEyeForwardMeters,
+          raceDistance,
+          laneOffset: lane,
+        );
+        final CoursePoint look = course.pointForRace(
+          focusedDistance + riderLookAheadMeters,
+          raceDistance,
+          laneOffset: lane,
+        );
+        return scene3d.PerspectiveCamera(
+          position: _toWorld(eye.position, riderEyeHeightMeters),
+          target: _toWorld(look.position, riderLookHeightMeters),
+          fovFar: 3000,
+        );
+      }
+
+      // 俯瞰
       if (overheadView.value) {
         return scene3d.PerspectiveCamera(position: vm.Vector3(0, 320, -620), target: vm.Vector3(0, 0, 0), fovFar: 3000);
       }
+
+      // 先頭を後ろから追いかける
       const double centerLane = trackWidthMeters / 2;
       final CoursePoint eye = course.pointForRace(
         leaderDistance - chaseBehindMeters,
@@ -298,6 +357,8 @@ class _Race3dView extends HookWidget {
       );
     }
 
+    final List<int> horseNumbers = race.horses.map((HorseResult horse) => horse.horseNumber).toList()..sort();
+
     Widget sceneArea;
     if (errorMessage.value != null) {
       sceneArea = Center(child: Text('読み込みに失敗しました\n${errorMessage.value}'));
@@ -312,12 +373,31 @@ class _Race3dView extends HookWidget {
             top: 8,
             child: _StandingsPanel(standings: standings, numberOfHorses: numberOfHorses),
           ),
+          if (focusedHorse != null)
+            Positioned(
+              right: 8,
+              top: 8,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
+                child: Text(
+                  '${focusedHorse.horseNumber}番 ${focusedHorse.name} の視点',
+                  style: const TextStyle(color: Colors.white),
+                ),
+              ),
+            ),
         ],
       );
     }
 
     return Column(
       children: <Widget>[
+        _HorseSelectBar(
+          horseNumbers: horseNumbers,
+          numberOfHorses: numberOfHorses,
+          selectedHorseNumber: focusedHorseNumber.value,
+          onSelected: selectHorse,
+        ),
         Expanded(child: sceneArea),
         Padding(
           padding: const EdgeInsets.all(8),
@@ -352,7 +432,7 @@ class _Race3dView extends HookWidget {
                 ],
                 selected: <bool>{overheadView.value},
                 showSelectedIcon: false,
-                onSelectionChanged: (Set<bool> selection) => overheadView.value = selection.first,
+                onSelectionChanged: (Set<bool> selection) => changeOverhead(selection.first),
               ),
               Expanded(
                 child: Slider(value: progress, onChanged: seek),
@@ -465,7 +545,55 @@ class _Race3dView extends HookWidget {
   }
 }
 
-//////////////////////////////////////
+/// 画面上部の「先頭」と馬番のボタン
+class _HorseSelectBar extends StatelessWidget {
+  const _HorseSelectBar({
+    required this.horseNumbers,
+    required this.numberOfHorses,
+    required this.selectedHorseNumber,
+    required this.onSelected,
+  });
+
+  final List<int> horseNumbers;
+  final int numberOfHorses;
+  final int? selectedHorseNumber;
+  final ValueChanged<int?> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 52,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ChoiceChip(
+              label: const Text('先頭'),
+              selected: selectedHorseNumber == null,
+              showCheckmark: false,
+              onSelected: (_) => onSelected(null),
+            ),
+          ),
+          for (final int horseNumber in horseNumbers)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: GestureDetector(
+                onTap: () => onSelected(horseNumber),
+                child: _FrameChip(
+                  horseNumber: horseNumber,
+                  numberOfHorses: numberOfHorses,
+                  size: 40,
+                  selected: selectedHorseNumber == horseNumber,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
 
 /// 左上に出す順位表（上位5頭）
 class _StandingsPanel extends StatelessWidget {
@@ -510,28 +638,30 @@ class _StandingsPanel extends StatelessWidget {
 
 /// 枠色の丸に馬番を書いたもの
 class _FrameChip extends StatelessWidget {
-  const _FrameChip({required this.horseNumber, required this.numberOfHorses});
+  const _FrameChip({required this.horseNumber, required this.numberOfHorses, this.size = 22, this.selected = false});
 
   final int horseNumber;
   final int numberOfHorses;
+  final double size;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
     final int frame = _frameNumber(horseNumber, numberOfHorses);
     final vm.Vector4 color = _frameColor(frame);
     return Container(
-      width: 22,
-      height: 22,
+      width: size,
+      height: size,
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: Color.from(alpha: 1, red: color.x, green: color.y, blue: color.z),
         shape: BoxShape.circle,
-        border: Border.all(color: Colors.black54),
+        border: Border.all(color: selected ? Colors.red : Colors.black54, width: selected ? 3 : 1),
       ),
       child: Text(
         '$horseNumber',
         style: TextStyle(
-          fontSize: 12,
+          fontSize: size * 0.55,
           fontWeight: FontWeight.bold,
           color: (frame == 1 || frame == 5 || frame == 8) ? Colors.black : Colors.white,
         ),
