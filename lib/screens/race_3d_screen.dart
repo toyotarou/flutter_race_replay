@@ -210,7 +210,10 @@ class _Race3dView extends HookWidget {
 
   @override
   Widget build(BuildContext context) {
-    const OvalCourseShape course = OvalCourseShape.kyotoDirt;
+    // const OvalCourseShape course = OvalCourseShape.kyotoDirt;
+
+    // レースの競馬場と芝・ダートから、コースの形を決める
+    final OvalCourseShape course = OvalCourseShape.forRace(race.venue, race.surface);
 
     final double raceDistance = race.distanceMeters.toDouble();
 
