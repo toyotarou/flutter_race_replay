@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 // ignore: implementation_imports, depend_on_referenced_packages
@@ -45,7 +46,11 @@ class FlatCourseScreen extends HookConsumerWidget {
     final AsyncValue<RaceReplay> raceAsync = ref.watch(raceReplayProvider(assetPath.value));
 
     return Scaffold(
-      appBar: AppBar(title: const Text('レース展開（平面）')),
+      appBar: AppBar(
+        title: const Text('レース展開（平面）'),
+        actions: <Widget>[TextButton(onPressed: () => context.push('/model'), child: const Text('3D確認'))],
+      ),
+
       body: Column(
         children: <Widget>[
           Padding(

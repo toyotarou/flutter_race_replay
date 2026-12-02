@@ -1,0 +1,148 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:flutter_scene/scene.dart' as scene3d;
+import 'package:vector_math/vector_math.dart' as vm;
+
+/// 試しに表示する3Dモデル（走る動きの付いたキツネ。Khronos のサンプル）
+const String testModelSourcePath = 'assets/models/Fox.glb';
+
+/// 最初に再生する動きの名前
+const String preferredAnimationName = 'Run';
+
+/// B：3Dモデルを1つ表示して回す画面
+class ModelViewerScreen extends HookWidget {
+  const ModelViewerScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final scene3d.Scene scene = useMemoized(() => scene3d.Scene());
+    final scene3d.Node turntable = useMemoized(() => scene3d.Node(name: 'turntable'));
+    final ValueNotifier<scene3d.Camera?> camera = useState<scene3d.Camera?>(null);
+    final ValueNotifier<Map<String, scene3d.AnimationClip>> clips = useState<Map<String, scene3d.AnimationClip>>(
+      <String, scene3d.AnimationClip>{},
+    );
+    final ValueNotifier<String?> activeClipName = useState<String?>(null);
+    final ValueNotifier<String?> errorMessage = useState<String?>(null);
+    final ValueNotifier<bool> rotating = useState(true);
+
+    // 動きを1つだけ再生して、ほかは止める
+    void playClip(String name) {
+      for (final MapEntry<String, scene3d.AnimationClip> entry in clips.value.entries) {
+        if (entry.key == name) {
+          entry.value.weight = 1;
+          entry.value.play();
+        } else {
+          entry.value.weight = 0;
+          entry.value.stop();
+        }
+      }
+      activeClipName.value = name;
+    }
+
+    // モデルの読み込み
+    useEffect(() {
+      bool disposed = false;
+
+      Future<void> load() async {
+        try {
+          await scene3d.Scene.initializeStaticResources();
+          final scene3d.Node model = await scene3d.loadScene(testModelSourcePath);
+          if (disposed) {
+            return;
+          }
+
+          // モデルを回転台に乗せて、回転台の方を回す
+          turntable.add(model);
+          scene.add(turntable);
+
+          final vm.Aabb3? bounds = model.combinedWorldBounds;
+          camera.value = bounds != null
+              ? scene3d.PerspectiveCamera.framing(bounds)
+              : scene3d.PerspectiveCamera(position: vm.Vector3(0, 100, -250), target: vm.Vector3(0, 50, 0));
+
+          final Map<String, scene3d.AnimationClip> created = <String, scene3d.AnimationClip>{};
+          for (final scene3d.Animation animation in model.parsedAnimations) {
+            final scene3d.AnimationClip clip = model.createAnimationClip(animation);
+            clip.loop = true;
+            created[animation.name] = clip;
+          }
+          clips.value = created;
+
+          if (created.isNotEmpty) {
+            playClip(created.containsKey(preferredAnimationName) ? preferredAnimationName : created.keys.first);
+          }
+        } catch (error) {
+          if (!disposed) {
+            errorMessage.value = '$error';
+          }
+        }
+      }
+
+      load();
+      return () {
+        disposed = true;
+      };
+    }, const <Object?>[]);
+
+    // 回転台を回す（8秒で1周）
+    final AnimationController rotationController = useAnimationController(duration: const Duration(seconds: 8));
+
+    useEffect(() {
+      void onTick() {
+        final double angle = rotationController.value * 2 * math.pi;
+        turntable.rotation = vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), angle);
+      }
+
+      rotationController.addListener(onTick);
+      return () => rotationController.removeListener(onTick);
+    }, <Object?>[rotationController]);
+
+    useEffect(() {
+      if (rotating.value) {
+        rotationController.repeat();
+      } else {
+        rotationController.stop();
+      }
+      return null;
+    }, <Object?>[rotating.value]);
+
+    Widget sceneArea;
+    if (errorMessage.value != null) {
+      sceneArea = Center(child: Text('読み込みに失敗しました\n${errorMessage.value}'));
+    } else if (camera.value == null) {
+      sceneArea = const Center(child: CircularProgressIndicator());
+    } else {
+      sceneArea = scene3d.SceneView(scene, camera: camera.value);
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('3Dモデルの確認')),
+      body: Column(
+        children: <Widget>[
+          Expanded(child: sceneArea),
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: <Widget>[
+                FilledButton.tonal(
+                  onPressed: () => rotating.value = !rotating.value,
+                  child: Text(rotating.value ? '回転停止' : '回転'),
+                ),
+                for (final String name in clips.value.keys)
+                  // ignore: prefer_if_elements_to_conditional_expressions
+                  name == activeClipName.value
+                      ? FilledButton(onPressed: () => playClip(name), child: Text(name))
+                      : OutlinedButton(onPressed: () => playClip(name), child: Text(name)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
