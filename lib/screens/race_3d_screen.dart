@@ -14,10 +14,10 @@ import '../replay/position_calculator.dart';
 import 'flat_course_screen.dart';
 
 /// 馬の代わりに走らせる3Dモデル（今はキツネ）
-const String runnerModelSourcePath = 'assets/models/Fox.glb';
+const String runnerModelSourcePath = 'assets/models/WhiteHorse.glb';
 
 /// 走らせるときに再生する動きの名前
-const String runAnimationName = 'Run';
+const String runAnimationName = 'Gallop';
 
 /// カメラの縦の視野角（ラジアン）。45度
 const double cameraFovRadians = 45 * math.pi / 180;
@@ -60,10 +60,10 @@ class _Race3dView extends HookWidget {
   static const double runnerLengthMeters = 2.4;
 
   /// モデルの大きさが測れなかったときの縮め方
-  static const double fallbackModelScale = 0.02;
+  static const double fallbackModelScale = 0.6;
 
   /// 頭の上の枠色の玉の高さ（m）
-  static const double markerHeightMeters = 2.2;
+  static const double markerHeightMeters = 2.8;
 
   /// 頭の上の枠色の玉の半径（m）
   static const double markerRadiusMeters = 0.35;
@@ -81,8 +81,8 @@ class _Race3dView extends HookWidget {
   static const double clothGapMeters = 0.02;
 
   /// モデルの大きさが測れなかったときのゼッケンの位置（m）
-  static const double fallbackClothSideMeters = 0.3;
-  static const double fallbackClothCenterHeightMeters = 0.75;
+  static const double fallbackClothSideMeters = 0.45;
+  static const double fallbackClothCenterHeightMeters = 1.7;
 
   /// 追走カメラ：先頭からどれだけ後ろに置くか（m）
   static const double chaseBehindMeters = 35;

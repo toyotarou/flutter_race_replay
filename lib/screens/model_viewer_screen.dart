@@ -5,11 +5,11 @@ import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_scene/scene.dart' as scene3d;
 import 'package:vector_math/vector_math.dart' as vm;
 
-/// 試しに表示する3Dモデル（走る動きの付いたキツネ。Khronos のサンプル）
-const String testModelSourcePath = 'assets/models/Fox.glb';
+/// 試しに表示する3Dモデル（キツネで確かめたあと、白馬に切り替え）
+const String testModelSourcePath = 'assets/models/WhiteHorse.glb';
 
 /// 最初に再生する動きの名前
-const String preferredAnimationName = 'Run';
+const String preferredAnimationName = 'Gallop';
 
 /// B：3Dモデルを1つ表示して回す画面
 class ModelViewerScreen extends HookWidget {
@@ -25,7 +25,10 @@ class ModelViewerScreen extends HookWidget {
     );
     final ValueNotifier<String?> activeClipName = useState<String?>(null);
     final ValueNotifier<String?> errorMessage = useState<String?>(null);
-    final ValueNotifier<bool> rotating = useState(true);
+    final ValueNotifier<bool> rotating = useState<bool>(true);
+
+    /// 読み込んだモデルの大きさ（確かめる用）
+    final ValueNotifier<String> boundsLabel = useState<String>('');
 
     // 動きを1つだけ再生して、ほかは止める
     void playClip(String name) {
@@ -58,12 +61,30 @@ class ModelViewerScreen extends HookWidget {
           scene.add(turntable);
 
           final vm.Aabb3? bounds = model.combinedWorldBounds;
+
+          if (bounds != null) {
+            final vm.Vector3 size = bounds.max - bounds.min;
+            boundsLabel.value =
+                '大きさ（横×高さ×奥行き）: '
+                '${size.x.toStringAsFixed(3)} × '
+                '${size.y.toStringAsFixed(3)} × '
+                '${size.z.toStringAsFixed(3)}';
+          } else {
+            boundsLabel.value = '大きさ: 測れませんでした（null）';
+          }
+
+          // 大きさが測れないとき（骨で動くモデル）は、馬の大きさに合わせた位置から見る
           camera.value = bounds != null
               ? scene3d.PerspectiveCamera.framing(bounds)
-              : scene3d.PerspectiveCamera(position: vm.Vector3(0, 100, -250), target: vm.Vector3(0, 50, 0));
+              : scene3d.PerspectiveCamera(position: vm.Vector3(0, 3, -12), target: vm.Vector3(0, 2, 0));
 
           final Map<String, scene3d.AnimationClip> created = <String, scene3d.AnimationClip>{};
           for (final scene3d.Animation animation in model.parsedAnimations) {
+            // 「AnimalArmature|Gallop」のような重複は使わない
+            if (animation.name.contains('|')) {
+              continue;
+            }
+
             final scene3d.AnimationClip clip = model.createAnimationClip(animation);
             clip.loop = true;
             created[animation.name] = clip;
@@ -114,7 +135,20 @@ class ModelViewerScreen extends HookWidget {
     } else if (camera.value == null) {
       sceneArea = const Center(child: CircularProgressIndicator());
     } else {
-      sceneArea = scene3d.SceneView(scene, camera: camera.value);
+      sceneArea = Stack(
+        children: <Widget>[
+          Positioned.fill(child: scene3d.SceneView(scene, camera: camera.value)),
+          Positioned(
+            left: 8,
+            top: 8,
+            child: Container(
+              padding: const EdgeInsets.all(8),
+              color: Colors.black54,
+              child: Text(boundsLabel.value, style: const TextStyle(color: Colors.white, fontSize: 12)),
+            ),
+          ),
+        ],
+      );
     }
 
     return Scaffold(
