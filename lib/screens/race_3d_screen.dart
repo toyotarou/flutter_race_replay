@@ -311,6 +311,11 @@ class _Race3dView extends HookWidget {
           b.distance.compareTo(a.distance),
     );
 
+    // 馬番 → 今の順位
+    final Map<int, int> currentRanks = <int, int>{
+      for (int i = 0; i < standings.length; i++) standings[i].track.horse.horseNumber: i + 1,
+    };
+
     // カメラ
     scene3d.Camera buildCamera() {
       // 選んだ馬の視点
@@ -396,6 +401,7 @@ class _Race3dView extends HookWidget {
           horseNumbers: horseNumbers,
           numberOfHorses: numberOfHorses,
           selectedHorseNumber: focusedHorseNumber.value,
+          currentRanks: currentRanks,
           onSelected: selectHorse,
         ),
         Expanded(child: sceneArea),
@@ -545,35 +551,39 @@ class _Race3dView extends HookWidget {
   }
 }
 
-/// 画面上部の「先頭」と馬番のボタン
+/// 画面上部の「先頭」と馬番のボタン（下に今の順位）
 class _HorseSelectBar extends StatelessWidget {
   const _HorseSelectBar({
     required this.horseNumbers,
     required this.numberOfHorses,
     required this.selectedHorseNumber,
+    required this.currentRanks,
     required this.onSelected,
   });
 
   final List<int> horseNumbers;
   final int numberOfHorses;
   final int? selectedHorseNumber;
+  final Map<int, int> currentRanks;
   final ValueChanged<int?> onSelected;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 52,
+      height: 70,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.only(right: 8),
-            child: ChoiceChip(
-              label: const Text('先頭'),
-              selected: selectedHorseNumber == null,
-              showCheckmark: false,
-              onSelected: (_) => onSelected(null),
+            child: Center(
+              child: ChoiceChip(
+                label: const Text('先頭'),
+                selected: selectedHorseNumber == null,
+                showCheckmark: false,
+                onSelected: (_) => onSelected(null),
+              ),
             ),
           ),
           for (final int horseNumber in horseNumbers)
@@ -581,11 +591,24 @@ class _HorseSelectBar extends StatelessWidget {
               padding: const EdgeInsets.only(right: 6),
               child: GestureDetector(
                 onTap: () => onSelected(horseNumber),
-                child: _FrameChip(
-                  horseNumber: horseNumber,
-                  numberOfHorses: numberOfHorses,
-                  size: 40,
-                  selected: selectedHorseNumber == horseNumber,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    _FrameChip(
+                      horseNumber: horseNumber,
+                      numberOfHorses: numberOfHorses,
+                      size: 40,
+                      selected: selectedHorseNumber == horseNumber,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      currentRanks[horseNumber] == null ? '-' : '${currentRanks[horseNumber]}位',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: selectedHorseNumber == horseNumber ? FontWeight.bold : FontWeight.normal,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
