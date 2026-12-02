@@ -1,0 +1,367 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
+
+import '../models/race_replay.dart';
+import '../replay/course_shape.dart';
+import '../replay/position_calculator.dart';
+
+/// 表示するレースのデータファイル
+const String raceAssetPath = 'assets/races/kyoto_20260530_race10.json';
+
+/////////////////////////////////////////////
+
+/// レースのデータを読み込む
+final FutureProvider<RaceReplay> raceReplayProvider = FutureProvider<RaceReplay>((Ref ref) async {
+  final String text = await rootBundle.loadString(raceAssetPath);
+  // ignore: always_specify_types
+  final json = jsonDecode(text);
+  if (json is! Map<String, dynamic>) {
+    throw const FormatException('レースのデータの形が正しくありません');
+  }
+  return RaceReplay.fromJson(json);
+});
+
+/////////////////////////////////////////////
+
+/// A：平面の楕円コースで、色付きの丸を走らせる画面
+class FlatCourseScreen extends HookConsumerWidget {
+  const FlatCourseScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final AsyncValue<RaceReplay> raceAsync = ref.watch(raceReplayProvider);
+    return Scaffold(
+      appBar: AppBar(title: const Text('レース展開（平面）')),
+      body: raceAsync.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (Object error, StackTrace stack) => Center(child: Text('読み込みに失敗しました\n$error')),
+        data: (RaceReplay race) => _RaceReplayView(race: race),
+      ),
+    );
+  }
+}
+
+/////////////////////////////////////////////
+
+class _RaceReplayView extends HookWidget {
+  const _RaceReplayView({required this.race});
+
+  final RaceReplay race;
+
+  /// ゴール後も走らせておく時間（秒）
+  static const double afterFinishSeconds = 3;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<HorseTrack> tracks = useMemoized(() => RacePositionCalculator.build(race), <Object?>[race]);
+    final double endSeconds = tracks.isEmpty
+        ? 1.0
+        : tracks.map((HorseTrack track) => track.finishTime).reduce(math.max) + afterFinishSeconds;
+
+    final AnimationController controller = useAnimationController(
+      duration: Duration(milliseconds: (endSeconds * 1000).round()),
+    );
+    final double progress = useAnimation(controller);
+    final ValueNotifier<bool> playing = useState(false);
+    final ValueNotifier<double> playbackSpeed = useState(1.0);
+
+    useEffect(() {
+      void onStatus(AnimationStatus status) {
+        if (status == AnimationStatus.completed) {
+          playing.value = false;
+        }
+      }
+
+      controller.addStatusListener(onStatus);
+      return () => controller.removeStatusListener(onStatus);
+    }, <Object?>[controller]);
+
+    void play() {
+      if (controller.value >= 1) {
+        controller.value = 0;
+      }
+      controller.forward();
+      playing.value = true;
+    }
+
+    void pause() {
+      controller.stop();
+      playing.value = false;
+    }
+
+    void reset() {
+      controller.stop();
+      controller.value = 0;
+      playing.value = false;
+    }
+
+    void seek(double value) {
+      controller.stop();
+      controller.value = value;
+      playing.value = false;
+    }
+
+    void changeSpeed(double speed) {
+      playbackSpeed.value = speed;
+      controller.duration = Duration(milliseconds: (endSeconds * 1000 / speed).round());
+      if (playing.value) {
+        controller.forward();
+      }
+    }
+
+    final double currentSeconds = progress * endSeconds;
+    final String surfaceLabel = race.surface == 'dirt' ? 'ダ' : '芝';
+
+    // 1〜3着
+    final List<HorseResult> topThree =
+        race.horses.where((HorseResult horse) => horse.finishingPosition >= 1 && horse.finishingPosition <= 3).toList()
+          ..sort((HorseResult a, HorseResult b) => a.finishingPosition.compareTo(b.finishingPosition));
+    final String topThreeLabel = topThree
+        .map(
+          (HorseResult horse) =>
+              '${horse.finishingPosition}着 '
+              '${horse.horseNumber} ${horse.name}（${horse.finishTime}）',
+        )
+        .join('　');
+
+    return Column(
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: Column(
+            children: <Widget>[
+              Text(
+                '${race.raceDate} ${race.venue}${race.raceNumber}R ${race.raceName}'
+                '（$surfaceLabel${race.distanceMeters}m・${race.trackCondition}）',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              if (topThreeLabel.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(topThreeLabel, style: Theme.of(context).textTheme.bodyMedium),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: SizedBox.expand(
+            child: CustomPaint(
+              painter: _FlatCoursePainter(
+                course: OvalCourseShape.kyotoDirt,
+                tracks: tracks,
+                raceDistance: race.distanceMeters.toDouble(),
+                currentSeconds: currentSeconds,
+                numberOfHorses: race.horses.length,
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: Row(
+            children: <Widget>[
+              FilledButton(onPressed: playing.value ? pause : play, child: Text(playing.value ? '一時停止' : '再生')),
+              const SizedBox(width: 8),
+              OutlinedButton(onPressed: reset, child: const Text('最初から')),
+              const SizedBox(width: 8),
+              SegmentedButton<double>(
+                segments: const <ButtonSegment<double>>[
+                  // ignore: always_specify_types
+                  ButtonSegment(value: 1, label: Text('×1')),
+                  // ignore: always_specify_types
+                  ButtonSegment(value: 2, label: Text('×2')),
+                  // ignore: always_specify_types
+                  ButtonSegment(value: 4, label: Text('×4')),
+                  // ignore: always_specify_types
+                  ButtonSegment(value: 8, label: Text('×8')),
+                ],
+                selected: <double>{playbackSpeed.value},
+                showSelectedIcon: false,
+                onSelectionChanged: (Set<double> selection) => changeSpeed(selection.first),
+              ),
+              Expanded(
+                child: Slider(value: progress, onChanged: seek),
+              ),
+              SizedBox(width: 80, child: Text('${currentSeconds.toStringAsFixed(1)} 秒', textAlign: TextAlign.right)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/////////////////////////////////////////////
+
+class _FlatCoursePainter extends CustomPainter {
+  _FlatCoursePainter({
+    required this.course,
+    required this.tracks,
+    required this.raceDistance,
+    required this.currentSeconds,
+    required this.numberOfHorses,
+  });
+
+  final OvalCourseShape course;
+  final List<HorseTrack> tracks;
+  final double raceDistance;
+  final double currentSeconds;
+  final int numberOfHorses;
+
+  /// コースの幅（m）。見やすくするため実際より太くしている
+  static const double trackWidthMeters = 60;
+
+  /// 馬の丸の半径（m）
+  static const double horseRadiusMeters = 1.4;
+
+  /// 馬の丸の最小の半径（画面の点の数）
+  static const double minimumHorseRadiusPixels = 6;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // 内馬場の芝
+    canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFF3E7D3A));
+
+    final Rect bounds = course.bounds(margin: trackWidthMeters + 10);
+    final double scale = math.min(size.width / bounds.width, size.height / bounds.height);
+
+    canvas.save();
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.scale(scale);
+    canvas.translate(-bounds.center.dx, -bounds.center.dy);
+
+    // ダートの走路
+    canvas.drawPath(
+      course.buildLanePath(trackWidthMeters / 2),
+      Paint()
+        ..color = const Color(0xFFB08850)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = trackWidthMeters,
+    );
+
+    // 内ラチと外ラチ
+    final Paint railPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5 / scale;
+    canvas.drawPath(course.buildLanePath(0), railPaint);
+    canvas.drawPath(course.buildLanePath(trackWidthMeters), railPaint);
+
+    // ゴール板
+    final Offset finishInner = course.pointAtLap(course.finishLapPosition).position;
+    final Offset finishOuter = course.pointAtLap(course.finishLapPosition, laneOffset: trackWidthMeters).position;
+    canvas.drawLine(
+      finishInner,
+      finishOuter,
+      Paint()
+        ..color = Colors.red
+        ..strokeWidth = 3 / scale,
+    );
+
+    // 馬（後ろの馬から描いて、前の馬を上に重ねる）
+    final double radius = math.max(horseRadiusMeters, minimumHorseRadiusPixels / scale);
+    final List<HorseTrack> runners = tracks.toList()
+      ..sort((HorseTrack a, HorseTrack b) => a.distanceAt(currentSeconds).compareTo(b.distanceAt(currentSeconds)));
+
+    for (final HorseTrack track in runners) {
+      final int horseNumber = track.horse.horseNumber;
+      final double laneOffset = _laneOffsetFor(horseNumber);
+      final double distance = track.distanceAt(currentSeconds);
+      final Offset point = course.pointForRace(distance, raceDistance, laneOffset: laneOffset).position;
+
+      final int frame = _frameNumber(horseNumber, numberOfHorses);
+      canvas.drawCircle(point, radius, Paint()..color = _frameColor(frame));
+      canvas.drawCircle(
+        point,
+        radius,
+        Paint()
+          ..color = Colors.black54
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1 / scale,
+      );
+
+      final TextPainter textPainter = TextPainter(
+        text: TextSpan(
+          text: '$horseNumber',
+          style: TextStyle(color: _frameTextColor(frame), fontSize: radius * 1.2, fontWeight: FontWeight.bold),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      textPainter.paint(canvas, point - Offset(textPainter.width / 2, textPainter.height / 2));
+    }
+
+    canvas.restore();
+  }
+
+  /// 馬番ごとに走る位置（内ラチからの距離）を固定する。仮の置き方
+  double _laneOffsetFor(int horseNumber) {
+    const double innerMargin = 3.0;
+    const double outerMargin = 3.0;
+    const double usableWidth = trackWidthMeters - innerMargin - outerMargin;
+    final double step = usableWidth / math.max(numberOfHorses - 1, 1);
+    return innerMargin + (horseNumber - 1) * step;
+  }
+
+  @override
+  bool shouldRepaint(covariant _FlatCoursePainter oldDelegate) {
+    return oldDelegate.currentSeconds != currentSeconds || oldDelegate.tracks != tracks;
+  }
+}
+
+/////////////////////////////////////////////
+
+/// 馬番から枠番を求める（JRA の決め方。18頭立ては未対応）
+int _frameNumber(int horseNumber, int numberOfHorses) {
+  if (numberOfHorses <= 8) {
+    return horseNumber.clamp(1, 8);
+  }
+  final int singleFrames = math.max(16 - numberOfHorses, 0);
+  if (horseNumber <= singleFrames) {
+    return horseNumber;
+  }
+  final int frame = singleFrames + ((horseNumber - singleFrames + 1) ~/ 2);
+  return frame.clamp(1, 8);
+}
+
+/////////////////////////////////////////////
+
+/// 枠の色
+Color _frameColor(int frame) {
+  switch (frame) {
+    case 1:
+      return const Color(0xFFFFFFFF);
+    case 2:
+      return const Color(0xFF222222);
+    case 3:
+      return const Color(0xFFE53935);
+    case 4:
+      return const Color(0xFF1E88E5);
+    case 5:
+      return const Color(0xFFFDD835);
+    case 6:
+      return const Color(0xFF43A047);
+    case 7:
+      return const Color(0xFFFB8C00);
+    default:
+      return const Color(0xFFF48FB1);
+  }
+}
+
+/////////////////////////////////////////////
+
+/// 枠の色の上に乗せる文字の色
+Color _frameTextColor(int frame) {
+  switch (frame) {
+    case 1:
+    case 5:
+    case 8:
+      return Colors.black;
+    default:
+      return Colors.white;
+  }
+}
