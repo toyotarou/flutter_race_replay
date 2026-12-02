@@ -12,9 +12,13 @@ import '../replay/course_shape.dart';
 import '../replay/position_calculator.dart';
 import 'flat_course_screen.dart';
 
-//////////////////////////////////////
+/// 馬の代わりに走らせる3Dモデル（今はキツネ）
+const String runnerModelSourcePath = 'assets/models/Fox.glb';
 
-/// 段階2：3Dのコースで玉を走らせる画面
+/// 走らせるときに再生する動きの名前
+const String runAnimationName = 'Run';
+
+/// 段階2：3Dのコースで走らせる画面
 class Race3dScreen extends HookConsumerWidget {
   const Race3dScreen({super.key});
 
@@ -45,8 +49,20 @@ class _Race3dView extends HookWidget {
   /// コースの幅（m）。3Dでは実際に近い幅にする
   static const double trackWidthMeters = 25;
 
-  /// 馬の代わりの玉の半径（m）
-  static const double horseRadiusMeters = 0.6;
+  /// 馬の代わりの玉の半径（m）。キツネに差し替えたので今は使っていない
+  //  static const double horseRadiusMeters = 0.6;
+
+  /// キツネの体の長さ（m）。馬に近い大きさに合わせる
+  static const double runnerLengthMeters = 2.4;
+
+  /// モデルの大きさが測れなかったときの縮め方
+  static const double fallbackModelScale = 0.02;
+
+  /// 頭の上の枠色の玉の高さ（m）
+  static const double markerHeightMeters = 2.2;
+
+  /// 頭の上の枠色の玉の半径（m）
+  static const double markerRadiusMeters = 0.35;
 
   /// 追走カメラ：先頭からどれだけ後ろに置くか（m）
   static const double chaseBehindMeters = 35;
@@ -70,11 +86,12 @@ class _Race3dView extends HookWidget {
 
     final scene3d.Scene scene = useMemoized(() => scene3d.Scene());
     final Map<int, scene3d.Node> horseNodes = useMemoized(() => <int, scene3d.Node>{});
+    final List<scene3d.AnimationClip> runClips = useMemoized(() => <scene3d.AnimationClip>[]);
     final ValueNotifier<bool> ready = useState(false);
     final ValueNotifier<String?> errorMessage = useState<String?>(null);
     final ValueNotifier<bool> overheadView = useState(false);
 
-    // コースと玉を作る
+    // コースとキツネを作る
     useEffect(() {
       bool disposed = false;
 
@@ -90,16 +107,67 @@ class _Race3dView extends HookWidget {
           for (final HorseTrack track in tracks) {
             final int horseNumber = track.horse.horseNumber;
             final int frame = _frameNumber(horseNumber, numberOfHorses);
-            final scene3d.PhysicallyBasedMaterial material = scene3d.PhysicallyBasedMaterial()
+
+            // 玉（キツネに差し替えたのでコメントアウト）
+            // final material = scene3d.PhysicallyBasedMaterial()
+            //   ..baseColorFactor = _frameColor(frame)
+            //   ..metallicFactor = 0
+            //   ..roughnessFactor = 0.6;
+            // final node = scene3d.Node(
+            //   name: 'horse_$horseNumber',
+            //   mesh: scene3d.Mesh(
+            //     scene3d.SphereGeometry(radius: horseRadiusMeters),
+            //     material,
+            //   ),
+            // );
+            // scene.add(node);
+            // horseNodes[horseNumber] = node;
+
+            // 位置と向きを持つ入れ物
+            final scene3d.Node runner = scene3d.Node(name: 'horse_$horseNumber');
+
+            // キツネを読み込んで、馬くらいの大きさに縮める
+            final scene3d.Node model = await scene3d.loadScene(runnerModelSourcePath);
+            if (disposed) {
+              return;
+            }
+            double modelScale = fallbackModelScale;
+            final vm.Aabb3? bounds = model.combinedWorldBounds;
+            if (bounds != null) {
+              final vm.Vector3 size = bounds.max - bounds.min;
+              final double length = math.max(size.x, size.z);
+              if (length > 0) {
+                modelScale = runnerLengthMeters / length;
+              }
+            }
+            final scene3d.Node scaler = scene3d.Node(name: 'scaler_$horseNumber');
+            scaler.scale = vm.Vector3.all(modelScale);
+            scaler.add(model);
+            runner.add(scaler);
+
+            // 頭の上の枠色の玉
+            final scene3d.PhysicallyBasedMaterial markerMaterial = scene3d.PhysicallyBasedMaterial()
               ..baseColorFactor = _frameColor(frame)
               ..metallicFactor = 0
               ..roughnessFactor = 0.6;
-            final scene3d.Node node = scene3d.Node(
-              name: 'horse_$horseNumber',
-              mesh: scene3d.Mesh(scene3d.SphereGeometry(radius: horseRadiusMeters), material),
+            runner.add(
+              scene3d.Node(
+                name: 'marker_$horseNumber',
+                localTransform: vm.Matrix4.translation(vm.Vector3(0, markerHeightMeters, 0)),
+                mesh: scene3d.Mesh(scene3d.SphereGeometry(radius: markerRadiusMeters), markerMaterial),
+              ),
             );
-            scene.add(node);
-            horseNodes[horseNumber] = node;
+
+            scene.add(runner);
+            horseNodes[horseNumber] = runner;
+
+            // 走る動き
+            final scene3d.Animation? animation = model.findAnimationByName(runAnimationName);
+            if (animation != null) {
+              final scene3d.AnimationClip clip = model.createAnimationClip(animation);
+              clip.loop = true;
+              runClips.add(clip);
+            }
           }
           ready.value = true;
         } catch (error) {
@@ -134,6 +202,19 @@ class _Race3dView extends HookWidget {
       return () => controller.removeStatusListener(onStatus);
     }, <Object?>[controller]);
 
+    // 走る動きを、再生・一時停止と速さに合わせる
+    useEffect(() {
+      for (final scene3d.AnimationClip clip in runClips) {
+        clip.playbackTimeScale = playbackSpeed.value;
+        if (playing.value) {
+          clip.play();
+        } else {
+          clip.pause();
+        }
+      }
+      return null;
+    }, <Object?>[playing.value, playbackSpeed.value, ready.value]);
+
     void play() {
       if (controller.value >= 1) {
         controller.value = 0;
@@ -167,7 +248,7 @@ class _Race3dView extends HookWidget {
       }
     }
 
-    // 今の時刻の、各馬の位置
+    // 今の時刻の、各馬の位置と向き
     final double currentSeconds = progress * endSeconds;
     double leaderDistance = 0.0;
     final List<({double distance, HorseTrack track})> standings = <({HorseTrack track, double distance})>[];
@@ -183,7 +264,10 @@ class _Race3dView extends HookWidget {
           raceDistance,
           laneOffset: _laneOffsetFor(track.horse.horseNumber, numberOfHorses),
         );
-        node.position = _toWorld(point.position, horseRadiusMeters);
+        // node.position = _toWorld(point.position, horseRadiusMeters);
+        node.position = _toWorld(point.position, 0);
+        // モデルの前（+Z）を、進む向きに合わせる
+        node.rotation = vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), point.headingRadians - math.pi / 2);
       }
     }
     standings.sort(
