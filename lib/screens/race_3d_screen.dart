@@ -120,6 +120,21 @@ class _Race3dView extends HookWidget {
   /// 上の操作パーツ（戻るボタンと馬番ボタン）の高さ
   static const double topBarHeight = 70;
 
+  /// 太陽のある向き（race_sky.fmat の sun_direction と同じ値にして、空の太陽と影の向きをそろえる）
+  static final vm.Vector3 sunDirection = vm.Vector3(0.3, 0.5, -0.6);
+
+  /// 太陽の光の色（少し黄色がかった白）
+  static final vm.Vector3 sunColor = vm.Vector3(1.0, 0.95, 0.85);
+
+  /// 太陽の光の強さ（明るすぎ・暗すぎのときはここを変える）
+  static const double sunIntensity = 2.5;
+
+  /// 影を描く範囲（カメラからの距離 m）。俯瞰の遠い所までは描かない
+  static const double shadowMaxDistanceMeters = 200;
+
+  /// 影のふちのぼかし（m）
+  static const double shadowSoftnessMeters = 0.15;
+
   @override
   Widget build(BuildContext context) {
     const OvalCourseShape course = OvalCourseShape.kyotoDirt;
@@ -137,6 +152,9 @@ class _Race3dView extends HookWidget {
     final scene3d.Scene scene = useMemoized(() => scene3d.Scene());
 
     final Map<int, scene3d.Node> horseNodes = useMemoized(() => <int, scene3d.Node>{});
+
+    /// 頭の上の枠色の玉（馬の視点のときは隠す）
+    final Map<int, scene3d.Node> markerNodes = useMemoized(() => <int, scene3d.Node>{});
 
     final List<scene3d.AnimationClip> runClips = useMemoized(() => <scene3d.AnimationClip>[]);
 
@@ -221,15 +239,30 @@ class _Race3dView extends HookWidget {
               ..metallicFactor = 0
               ..roughnessFactor = 0.6;
 
-            runner.add(
-              scene3d.Node(
-                name: 'marker_$horseNumber',
+            // runner.add(
+            //   scene3d.Node(
+            //     name: 'marker_$horseNumber',
+            //
+            //     localTransform: vm.Matrix4.translation(vm.Vector3(0, markerHeightMeters, 0)),
+            //
+            //     mesh: scene3d.Mesh(scene3d.SphereGeometry(radius: markerRadiusMeters), markerMaterial),
+            //   ),
+            // );
 
-                localTransform: vm.Matrix4.translation(vm.Vector3(0, markerHeightMeters, 0)),
+            final scene3d.Node marker = scene3d.Node(
+              name: 'marker_$horseNumber',
 
-                mesh: scene3d.Mesh(scene3d.SphereGeometry(radius: markerRadiusMeters), markerMaterial),
-              ),
+              localTransform: vm.Matrix4.translation(vm.Vector3(0, markerHeightMeters, 0)),
+
+              mesh: scene3d.Mesh(scene3d.SphereGeometry(radius: markerRadiusMeters), markerMaterial),
             );
+
+            // 宙に浮いた玉の影は地面に落とさない
+            marker.castsShadows = false;
+
+            runner.add(marker);
+
+            markerNodes[horseNumber] = marker;
 
             // 胴の左右のゼッケン
             final ui.Image clothImage = await _buildNumberClothImage(horseNumber, frame);
@@ -456,6 +489,13 @@ class _Race3dView extends HookWidget {
       (({double distance, HorseTrack track}) a, ({double distance, HorseTrack track}) b) =>
           b.distance.compareTo(a.distance),
     );
+
+    // 馬の視点のときは、頭の上の玉を隠す（目の前に玉が浮いて邪魔なので）
+    final bool showMarkers = focusedHorse == null;
+
+    for (final scene3d.Node marker in markerNodes.values) {
+      marker.visible = showMarkers;
+    }
 
     // 馬番 → 今の順位
     final Map<int, int> currentRanks = <int, int>{
@@ -702,29 +742,69 @@ class _Race3dView extends HookWidget {
 
     scene.skybox = scene3d.Skybox(sky);
 
+    // 太陽の光（空に描いた太陽と同じ向きから当てて、馬の影を地面に落とす）
+    scene.directionalLight = scene3d.DirectionalLight(
+      // 光が進む向き（太陽のある向きの反対）
+      direction: -sunDirection,
+
+      color: sunColor,
+
+      intensity: sunIntensity,
+
+      castsShadow: true,
+
+      shadowMaxDistance: shadowMaxDistanceMeters,
+
+      shadowSoftness: shadowSoftnessMeters,
+    );
+
     // 地面（芝。Fragment Shader で刈り込みの縞とまだらを描く）
     final scene3d.Material turfMaterial = await scene3d.loadFmatMaterial(turfMaterialSourcePath);
 
-    scene.add(
-      scene3d.Node(
-        name: 'ground',
+    // scene.add(
+    //   scene3d.Node(
+    //     name: 'ground',
+    //
+    //     localTransform: vm.Matrix4.translation(vm.Vector3(0, -0.05, 0)),
+    //
+    //     mesh: scene3d.Mesh(scene3d.PlaneGeometry(width: 1400, depth: 1000), turfMaterial),
+    //   ),
+    // );
 
-        localTransform: vm.Matrix4.translation(vm.Vector3(0, -0.05, 0)),
+    final scene3d.Node ground = scene3d.Node(
+      name: 'ground',
 
-        mesh: scene3d.Mesh(scene3d.PlaneGeometry(width: 1400, depth: 1000), turfMaterial),
-      ),
+      localTransform: vm.Matrix4.translation(vm.Vector3(0, -0.05, 0)),
+
+      mesh: scene3d.Mesh(scene3d.PlaneGeometry(width: 1400, depth: 1000), turfMaterial),
     );
+
+    // 地面は影を受けるだけ（自分の影は落とさない）
+    ground.castsShadows = false;
+
+    scene.add(ground);
 
     // ダートの走路（Fragment Shader で砂のまだらと細かい粒を描く）
     final scene3d.Material dirtMaterial = await scene3d.loadFmatMaterial(dirtMaterialSourcePath);
 
-    scene.add(
-      scene3d.Node(
-        name: 'dirt_track',
+    // scene.add(
+    //   scene3d.Node(
+    //     name: 'dirt_track',
+    //
+    //     mesh: scene3d.Mesh(_buildBandGeometry(course, 0, trackWidthMeters), dirtMaterial),
+    //   ),
+    // );
 
-        mesh: scene3d.Mesh(_buildBandGeometry(course, 0, trackWidthMeters), dirtMaterial),
-      ),
+    final scene3d.Node dirtTrack = scene3d.Node(
+      name: 'dirt_track',
+
+      mesh: scene3d.Mesh(_buildBandGeometry(course, 0, trackWidthMeters), dirtMaterial),
     );
+
+    // 走路も影を受けるだけ（自分の影は落とさない）
+    dirtTrack.castsShadows = false;
+
+    scene.add(dirtTrack);
 
     // 内ラチと外ラチ（白い帯）
     final scene3d.UnlitMaterial railMaterial = _unlitMaterial(Colors.white);
