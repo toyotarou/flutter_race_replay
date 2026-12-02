@@ -1,0 +1,25 @@
+{
+  "raceDate": "2026-05-30",
+  "venue": "京都",
+  "raceNumber": 10,
+  "raceName": "桃山S",
+  "distanceMeters": 1800,
+  "horses": [
+    {"name": "テーオーマルコーニ", "finishingPosition": 1, "horseNumber": 2, "finishTime": "1:51.4"},
+    {"name": "アレナパラシオ", "finishingPosition": 2, "horseNumber": 4, "finishTime": "1:51.7"},
+    {"name": "ロードヴォイジャー", "finishingPosition": 3, "horseNumber": 7, "finishTime": "1:51.7"},
+    {"name": "マテンロウブレイブ", "finishingPosition": 4, "horseNumber": 8, "finishTime": "1:52.0"},
+    {"name": "オリーブグリーン", "finishingPosition": 5, "horseNumber": 1, "finishTime": "1:52.1"},
+    {"name": "カミノレアル", "finishingPosition": 6, "horseNumber": 9, "finishTime": "1:52.5"},
+    {"name": "ペンナヴェローチェ", "finishingPosition": 7, "horseNumber": 12, "finishTime": "1:52.6"},
+    {"name": "マンオブザマッチ", "finishingPosition": 8, "horseNumber": 10, "finishTime": "1:52.7"},
+    {"name": "ドラゴン", "finishingPosition": 9, "horseNumber": 16, "finishTime": "1:52.7"},
+    {"name": "ラオラシオン", "finishingPosition": 10, "horseNumber": 15, "finishTime": "1:52.7"},
+    {"name": "キングブルー", "finishingPosition": 11, "horseNumber": 5, "finishTime": "1:52.9"},
+    {"name": "メイショウオーロラ", "finishingPosition": 12, "horseNumber": 6, "finishTime": "1:53.1"},
+    {"name": "ブルーワール", "finishingPosition": 13, "horseNumber": 11, "finishTime": "1:53.1"},
+    {"name": "タイゲン", "finishingPosition": 14, "horseNumber": 14, "finishTime": "1:53.7"},
+    {"name": "サノノワンダー", "finishingPosition": 15, "horseNumber": 3, "finishTime": "1:53.7"},
+    {"name": "スマートケープ", "finishingPosition": 16, "horseNumber": 13, "finishTime": "1:54.6"}
+  ]
+}

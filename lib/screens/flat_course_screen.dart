@@ -6,18 +6,25 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
+// ignore: implementation_imports, depend_on_referenced_packages
+import 'package:riverpod/src/providers/future_provider.dart';
+
 import '../models/race_replay.dart';
 import '../replay/course_shape.dart';
 import '../replay/position_calculator.dart';
 
-/// 表示するレースのデータファイル
-const String raceAssetPath = 'assets/races/kyoto_20260530_race10.json';
+/// 全データのレース
+const String fullRaceAssetPath = 'assets/races/kyoto_20260530_race10.json';
 
-/////////////////////////////////////////////
+/// 最低限データのレース（必須の項目＋表示用の馬名・着順だけ）
+const String minimumRaceAssetPath = 'assets/races/kyoto_20260530_race10_minimum.json';
 
-/// レースのデータを読み込む
-final FutureProvider<RaceReplay> raceReplayProvider = FutureProvider<RaceReplay>((Ref ref) async {
-  final String text = await rootBundle.loadString(raceAssetPath);
+/// レースのデータを読み込む（ファイルごと）
+final FutureProviderFamily<RaceReplay, String> raceReplayProvider = FutureProvider.family<RaceReplay, String>((
+  Ref ref,
+  String assetPath,
+) async {
+  final String text = await rootBundle.loadString(assetPath);
   // ignore: always_specify_types
   final json = jsonDecode(text);
   if (json is! Map<String, dynamic>) {
@@ -34,13 +41,36 @@ class FlatCourseScreen extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final AsyncValue<RaceReplay> raceAsync = ref.watch(raceReplayProvider);
+    final ValueNotifier<String> assetPath = useState(fullRaceAssetPath);
+    final AsyncValue<RaceReplay> raceAsync = ref.watch(raceReplayProvider(assetPath.value));
+
     return Scaffold(
       appBar: AppBar(title: const Text('レース展開（平面）')),
-      body: raceAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (Object error, StackTrace stack) => Center(child: Text('読み込みに失敗しました\n$error')),
-        data: (RaceReplay race) => _RaceReplayView(race: race),
+      body: Column(
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: SegmentedButton<String>(
+              segments: const <ButtonSegment<String>>[
+                // ignore: always_specify_types
+                ButtonSegment(value: fullRaceAssetPath, label: Text('全データ')),
+                // ignore: always_specify_types
+                ButtonSegment(value: minimumRaceAssetPath, label: Text('最低限データ')),
+              ],
+              selected: <String>{assetPath.value},
+              showSelectedIcon: false,
+              onSelectionChanged: (Set<String> selection) => assetPath.value = selection.first,
+            ),
+          ),
+          Expanded(
+            child: raceAsync.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (Object error, StackTrace stack) => Center(child: Text('読み込みに失敗しました\n$error')),
+              // ignore: always_specify_types
+              data: (RaceReplay race) => _RaceReplayView(key: ValueKey(assetPath.value), race: race),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -49,7 +79,7 @@ class FlatCourseScreen extends HookConsumerWidget {
 /////////////////////////////////////////////
 
 class _RaceReplayView extends HookWidget {
-  const _RaceReplayView({required this.race});
+  const _RaceReplayView({super.key, required this.race});
 
   final RaceReplay race;
 
@@ -115,7 +145,14 @@ class _RaceReplayView extends HookWidget {
     }
 
     final double currentSeconds = progress * endSeconds;
-    final String surfaceLabel = race.surface == 'dirt' ? 'ダ' : '芝';
+
+    final String surfaceLabel = race.surface == 'dirt'
+        ? 'ダ'
+        : race.surface == 'turf'
+        ? '芝'
+        : '';
+
+    final String conditionLabel = race.trackCondition.isEmpty ? '' : '・${race.trackCondition}';
 
     // 1〜3着
     final List<HorseResult> topThree =
@@ -137,7 +174,7 @@ class _RaceReplayView extends HookWidget {
             children: <Widget>[
               Text(
                 '${race.raceDate} ${race.venue}${race.raceNumber}R ${race.raceName}'
-                '（$surfaceLabel${race.distanceMeters}m・${race.trackCondition}）',
+                '（$surfaceLabel${race.distanceMeters}m$conditionLabel）',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               if (topThreeLabel.isNotEmpty)
