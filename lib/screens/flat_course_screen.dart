@@ -49,9 +49,11 @@ class FlatCourseScreen extends HookConsumerWidget {
 
     final AsyncValue<RaceReplay> raceAsync = ref.watch(raceReplayProvider(assetPath.value));
 
-    // 上の右側に置く操作（データの切り替えと、3D画面へ）
-    final Widget headerActions = Row(
+    // 右の操作パネルに置く操作（データの切り替えと、3D画面へ）
+    final Widget headerActions = Column(
       mainAxisSize: MainAxisSize.min,
+
+      crossAxisAlignment: CrossAxisAlignment.stretch,
 
       children: <Widget>[
         SegmentedButton<String>(
@@ -60,53 +62,66 @@ class FlatCourseScreen extends HookConsumerWidget {
             ButtonSegment(value: fullRaceAssetPath, label: Text('全データ')),
 
             // ignore: always_specify_types
-            ButtonSegment(value: minimumRaceAssetPath, label: Text('最低限データ')),
+            ButtonSegment(value: minimumRaceAssetPath, label: Text('最低限')),
           ],
 
           selected: <String>{assetPath.value},
 
           showSelectedIcon: false,
 
+          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+
           onSelectionChanged: (Set<String> selection) => assetPath.value = selection.first,
         ),
 
-        const SizedBox(width: 8),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: TextButton(onPressed: () => context.push('/race3d'), child: const Text('3D再生')),
+            ),
 
-        TextButton(onPressed: () => context.push('/race3d'), child: const Text('3D再生')),
-
-        TextButton(onPressed: () => context.push('/model'), child: const Text('3D確認')),
+            Expanded(
+              child: TextButton(onPressed: () => context.push('/model'), child: const Text('3D確認')),
+            ),
+          ],
+        ),
       ],
     );
 
-    // 読み込み中・失敗のときも、上の操作は出しておく
+    // 読み込み中・失敗のときも、右の操作パネルは出しておく
     Widget messageView(Widget message) {
-      return Stack(
-        children: <Widget>[
-          Positioned.fill(child: Center(child: message)),
+      return SafeArea(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
 
-          SafeArea(
-            child: Align(
-              alignment: Alignment.topRight,
+          children: <Widget>[
+            Expanded(
+              flex: _RaceReplayView.courseFlex,
 
-              child: Padding(
+              child: Center(child: message),
+            ),
+
+            Expanded(
+              child: Container(
+                margin: const EdgeInsets.all(8),
+
                 padding: const EdgeInsets.all(8),
 
-                child: Container(
-                  padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(color: _RaceReplayView.panelColor, borderRadius: BorderRadius.circular(12)),
 
-                  decoration: BoxDecoration(color: _RaceReplayView.panelColor, borderRadius: BorderRadius.circular(12)),
-
-                  child: headerActions,
-                ),
+                child: SingleChildScrollView(child: headerActions),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       );
     }
 
-    // 画面の縦が狭いので、上のバーはやめて、操作はレースの上に重ねる
+    // 画面の縦が狭いので、上のバーはやめて、操作は右にまとめる
     return Scaffold(
+      // 画面の端（ステータスバーの下など）も、コースの芝と同じ色にする
+      backgroundColor: _FlatCoursePainter.infieldColor,
+
       body: raceAsync.when(
         loading: () => messageView(const CircularProgressIndicator()),
 
@@ -135,6 +150,15 @@ class _RaceReplayView extends HookWidget {
 
   /// ゴール後も走らせておく時間（秒）
   static const double afterFinishSeconds = 3;
+
+  /// 画面の横幅の分け方：コース（左）
+  static const int courseFlex = 3;
+
+  /// コースの拡大：一番小さいとき（コース全体が見える大きさ）
+  static const double minimumZoom = 1;
+
+  /// コースの拡大：一番大きいとき（8倍）
+  static const double maximumZoom = 8;
 
   @override
   Widget build(BuildContext context) {
@@ -231,6 +255,13 @@ class _RaceReplayView extends HookWidget {
 
     final double currentSeconds = progress * endSeconds;
 
+    // コースの拡大の具合（2本指で広げたとき）。拡大に合わせて、玉の大きさや線の太さを描き直す
+    final TransformationController zoomController = useTransformationController();
+
+    useListenable(zoomController);
+
+    final double zoom = zoomController.value.getMaxScaleOnAxis();
+
     final String surfaceLabel = race.surface == 'dirt'
         ? 'ダ'
         : race.surface == 'turf'
@@ -244,142 +275,144 @@ class _RaceReplayView extends HookWidget {
         race.horses.where((HorseResult horse) => horse.finishingPosition >= 1 && horse.finishingPosition <= 3).toList()
           ..sort((HorseResult a, HorseResult b) => a.finishingPosition.compareTo(b.finishingPosition));
 
-    final String topThreeLabel = topThree
-        .map(
-          (HorseResult horse) =>
-              '${horse.finishingPosition}着 '
-              '${horse.horseNumber} ${horse.name}（${horse.finishTime}）',
-        )
-        .join('　');
-
     final BoxDecoration panelDecoration = BoxDecoration(color: panelColor, borderRadius: BorderRadius.circular(12));
 
-    // コースを画面いっぱいに描いて、操作は上と下に重ねる
-    return Stack(
-      children: <Widget>[
-        Positioned.fill(
-          child: CustomPaint(
-            painter: _FlatCoursePainter(
-              // course: OvalCourseShape.kyotoDirt,
-              // course: OvalCourseShape.forRace(race.venue, race.surface),
-              course: course,
+    final TextTheme textTheme = Theme.of(context).textTheme;
 
-              tracks: tracks,
+    // コースは左に全部見えるように描いて、操作は右の4分の1にまとめる
+    return SafeArea(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
 
-              lanePlan: lanePlan,
+        children: <Widget>[
+          // 左：コース（2本指で広げると拡大、1本指でずらせる）
+          Expanded(
+            flex: courseFlex,
 
-              raceDistance: race.distanceMeters.toDouble(),
+            child: InteractiveViewer(
+              transformationController: zoomController,
 
-              currentSeconds: currentSeconds,
+              minScale: minimumZoom,
 
-              numberOfHorses: race.horses.length,
+              maxScale: maximumZoom,
+
+              child: SizedBox.expand(
+                child: CustomPaint(
+                  painter: _FlatCoursePainter(
+                    course: course,
+
+                    tracks: tracks,
+
+                    lanePlan: lanePlan,
+
+                    raceDistance: race.distanceMeters.toDouble(),
+
+                    currentSeconds: currentSeconds,
+
+                    numberOfHorses: race.horses.length,
+
+                    zoom: zoom,
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
 
-        SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(8),
+          // 右：操作パネル
+          Expanded(
+            child: Container(
+              margin: const EdgeInsets.all(8),
 
-            child: Column(
-              children: <Widget>[
-                // 上：レース名・1〜3着・操作
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              padding: const EdgeInsets.all(8),
 
-                  decoration: panelDecoration,
+              decoration: panelDecoration,
 
-                  child: Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
 
-                          mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    // レース名
+                    Text(
+                      '${race.raceDate}\n${race.venue}${race.raceNumber}R ${race.raceName}\n'
+                      '$surfaceLabel${race.distanceMeters}m$conditionLabel',
+                      style: textTheme.titleSmall,
+                    ),
 
-                          children: <Widget>[
-                            Text(
-                              '${race.raceDate} ${race.venue}${race.raceNumber}R ${race.raceName}'
-                              '（$surfaceLabel${race.distanceMeters}m$conditionLabel）',
-                              style: Theme.of(context).textTheme.titleSmall,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                    const SizedBox(height: 4),
 
-                            if (topThreeLabel.isNotEmpty)
-                              Text(
-                                topThreeLabel,
-                                style: Theme.of(context).textTheme.bodySmall,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                          ],
+                    // 1〜3着（1頭1行）
+                    for (final HorseResult horse in topThree)
+                      Text(
+                        '${horse.finishingPosition}着 ${horse.horseNumber} ${horse.name}（${horse.finishTime}）',
+                        style: textTheme.bodySmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+
+                    const SizedBox(height: 8),
+
+                    // データの切り替えと、3D画面へ
+                    headerActions,
+
+                    const Divider(),
+
+                    // 再生・最初から
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: playing.value ? pause : play,
+                            child: Text(playing.value ? '一時停止' : '再生'),
+                          ),
                         ),
-                      ),
 
-                      const SizedBox(width: 8),
+                        const SizedBox(width: 4),
 
-                      headerActions,
-                    ],
-                  ),
+                        Expanded(
+                          child: OutlinedButton(onPressed: reset, child: const Text('最初から')),
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 8),
+
+                    // 速さ
+                    SegmentedButton<double>(
+                      segments: const <ButtonSegment<double>>[
+                        // ignore: always_specify_types
+                        ButtonSegment(value: 1, label: Text('×1')),
+
+                        // ignore: always_specify_types
+                        ButtonSegment(value: 2, label: Text('×2')),
+
+                        // ignore: always_specify_types
+                        ButtonSegment(value: 4, label: Text('×4')),
+
+                        // ignore: always_specify_types
+                        ButtonSegment(value: 8, label: Text('×8')),
+                      ],
+
+                      selected: <double>{playbackSpeed.value},
+
+                      showSelectedIcon: false,
+
+                      style: const ButtonStyle(visualDensity: VisualDensity.compact),
+
+                      onSelectionChanged: (Set<double> selection) => changeSpeed(selection.first),
+                    ),
+
+                    // 再生位置
+                    Slider(value: progress, onChanged: seek),
+
+                    Text('${currentSeconds.toStringAsFixed(1)} 秒', textAlign: TextAlign.right),
+                  ],
                 ),
-
-                const Spacer(),
-
-                // 下：再生の操作
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-
-                  decoration: panelDecoration,
-
-                  child: Row(
-                    children: <Widget>[
-                      FilledButton(onPressed: playing.value ? pause : play, child: Text(playing.value ? '一時停止' : '再生')),
-
-                      const SizedBox(width: 8),
-
-                      OutlinedButton(onPressed: reset, child: const Text('最初から')),
-
-                      const SizedBox(width: 8),
-
-                      SegmentedButton<double>(
-                        segments: const <ButtonSegment<double>>[
-                          // ignore: always_specify_types
-                          ButtonSegment(value: 1, label: Text('×1')),
-
-                          // ignore: always_specify_types
-                          ButtonSegment(value: 2, label: Text('×2')),
-
-                          // ignore: always_specify_types
-                          ButtonSegment(value: 4, label: Text('×4')),
-
-                          // ignore: always_specify_types
-                          ButtonSegment(value: 8, label: Text('×8')),
-                        ],
-
-                        selected: <double>{playbackSpeed.value},
-
-                        showSelectedIcon: false,
-
-                        onSelectionChanged: (Set<double> selection) => changeSpeed(selection.first),
-                      ),
-
-                      Expanded(
-                        child: Slider(value: progress, onChanged: seek),
-                      ),
-
-                      SizedBox(
-                        width: 80,
-                        child: Text('${currentSeconds.toStringAsFixed(1)} 秒', textAlign: TextAlign.right),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -394,6 +427,7 @@ class _FlatCoursePainter extends CustomPainter {
     required this.raceDistance,
     required this.currentSeconds,
     required this.numberOfHorses,
+    required this.zoom,
   });
 
   final OvalCourseShape course;
@@ -409,11 +443,17 @@ class _FlatCoursePainter extends CustomPainter {
 
   final int numberOfHorses;
 
+  /// コースの拡大の具合（1 がそのまま）
+  final double zoom;
+
   /// コースの幅（m）。見やすくするため実際より太くしている
   static const double trackWidthMeters = 60;
 
   /// 内外の位置を計算するときの走路の幅（m）。3D画面と同じ実際に近い幅
   static const double realTrackWidthMeters = 25;
+
+  /// 内馬場の芝の色
+  static const Color infieldColor = Color(0xFF3E7D3A);
 
   /// 馬の丸の半径（m）
   static const double horseRadiusMeters = 1.4;
@@ -424,11 +464,14 @@ class _FlatCoursePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     // 内馬場の芝
-    canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFF3E7D3A));
+    canvas.drawRect(Offset.zero & size, Paint()..color = infieldColor);
 
     final Rect bounds = course.bounds(margin: trackWidthMeters + 10);
 
     final double scale = math.min(size.width / bounds.width, size.height / bounds.height);
+
+    // 拡大したあとの、1m が画面の点いくつになるか（線の太さや玉の大きさを、拡大しても同じ見た目にするため）
+    final double screenScale = scale * zoom;
 
     canvas.save();
 
@@ -451,7 +494,8 @@ class _FlatCoursePainter extends CustomPainter {
     final Paint railPaint = Paint()
       ..color = Colors.white
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5 / scale;
+      // ..strokeWidth = 1.5 / scale;
+      ..strokeWidth = 1.5 / screenScale;
 
     canvas.drawPath(course.buildLanePath(0), railPaint);
 
@@ -469,11 +513,13 @@ class _FlatCoursePainter extends CustomPainter {
 
       Paint()
         ..color = Colors.red
-        ..strokeWidth = 3 / scale,
+        // ..strokeWidth = 3 / scale,
+        ..strokeWidth = 3 / screenScale,
     );
 
     // 馬（後ろの馬から描いて、前の馬を上に重ねる）
-    final double radius = math.max(horseRadiusMeters, minimumHorseRadiusPixels / scale);
+    // final double radius = math.max(horseRadiusMeters, minimumHorseRadiusPixels / scale);
+    final double radius = math.max(horseRadiusMeters, minimumHorseRadiusPixels / screenScale);
 
     final List<HorseTrack> runners = tracks.toList()
       ..sort((HorseTrack a, HorseTrack b) => a.distanceAt(currentSeconds).compareTo(b.distanceAt(currentSeconds)));
@@ -499,7 +545,8 @@ class _FlatCoursePainter extends CustomPainter {
         Paint()
           ..color = Colors.black54
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1 / scale,
+          // ..strokeWidth = 1 / scale,
+          ..strokeWidth = 1 / screenScale,
       );
 
       final TextPainter textPainter = TextPainter(
@@ -517,23 +564,10 @@ class _FlatCoursePainter extends CustomPainter {
     canvas.restore();
   }
 
-  // 馬番ごとに走る位置（内ラチからの距離）を固定する。仮の置き方
-  // （RaceLanePlan で内外の位置を決めるようにしたので、使わなくなった）
-  // double _laneOffsetFor(int horseNumber) {
-  //   const double innerMargin = 3.0;
-  //
-  //   const double outerMargin = 3.0;
-  //
-  //   const double usableWidth = trackWidthMeters - innerMargin - outerMargin;
-  //
-  //   final double step = usableWidth / math.max(numberOfHorses - 1, 1);
-  //
-  //   return innerMargin + (horseNumber - 1) * step;
-  // }
-
   @override
   bool shouldRepaint(covariant _FlatCoursePainter oldDelegate) =>
-      oldDelegate.currentSeconds != currentSeconds || oldDelegate.tracks != tracks;
+      // oldDelegate.currentSeconds != currentSeconds || oldDelegate.tracks != tracks;
+      oldDelegate.currentSeconds != currentSeconds || oldDelegate.tracks != tracks || oldDelegate.zoom != zoom;
 }
 
 /////////////////////////////////////////////
