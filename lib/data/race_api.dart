@@ -96,14 +96,14 @@ class RaceApi {
     };
 
     // 再生できるレース（assets の一覧）
-    final Set<String> replayableRaces = await loadReplayableRaceKeys();
+    final Map<String, String> replayableRaces = await loadReplayableRaceKeys();
 
     final List<HorseRaceRecord> races = records.map((Map<String, dynamic> record) {
       final String raceKey = _runKey(record['date'], record['basho_code'], record['race']);
 
       return HorseRaceRecord.fromJson(
         record,
-        replayable: timedRaces.contains(raceKey) && replayableRaces.contains(raceKey),
+        replayable: timedRaces.contains(raceKey) && replayableRaces.containsKey(raceKey),
       );
     }).toList();
 
@@ -115,11 +115,11 @@ class RaceApi {
   static const String replayListPath = '/race_replay';
 
   /// 一覧のファイル（テキスト）をサーバから読む。
-  /// Cloudflare に古いファイルを返されないように、1時間ごとに変わる値を後ろに付ける
+  /// Cloudflare に古いファイル（控え）を返されないように、読むたびに変わる値（今の時刻）を後ろに付ける
   static Future<String> getReplayListText(String fileName) async {
-    final int hourStamp = DateTime.now().millisecondsSinceEpoch ~/ Duration.millisecondsPerHour;
+    final int timeStamp = DateTime.now().millisecondsSinceEpoch;
 
-    final Uri uri = Uri.https(apiHost, '$replayListPath/$fileName', <String, String>{'t': '$hourStamp'});
+    final Uri uri = Uri.https(apiHost, '$replayListPath/$fileName', <String, String>{'t': '$timeStamp'});
 
     final http.Response response;
 
@@ -136,16 +136,17 @@ class RaceApi {
     return utf8.decode(response.bodyBytes);
   }
 
-  /// 再生できるレース（成立レース）の一覧のファイル（1行が1日：「YYMMDD:場所コード2桁＋レース番号2桁,…」）
+  /// 再生できるレース（成立レース）の一覧のファイル
+  /// 1行が1日：「YYMMDD:場所コード2桁＋レース番号2桁＋距離,…」 例 260530:08101800ダ = 2026-05-30 京都(08) 10R ダ1800m
   static const String replayableRacesFile = 'replayable_races.txt';
 
   /// 読んだ「再生できるレース」（一度読んだら、アプリを起動し直すまで使い回す。読めなかったときは次にまた読む）
-  static Future<Set<String>>? _replayableRaceKeys;
+  static Future<Map<String, String>>? _replayableRaceKeys;
 
-  /// 再生できるレース（日付｜場所｜レース番号 の文字の集まり）をサーバから読む
-  static Future<Set<String>> loadReplayableRaceKeys() {
+  /// 再生できるレースをサーバから読む（日付｜場所｜レース番号 → 距離の文字。例 '1800ダ'）
+  static Future<Map<String, String>> loadReplayableRaceKeys() {
     return _replayableRaceKeys ??= getReplayListText(replayableRacesFile).then((String text) {
-      final Set<String> keys = <String>{};
+      final Map<String, String> keys = <String, String>{};
 
       for (final String rawLine in const LineSplitter().convert(text)) {
         final String line = rawLine.trim();
@@ -164,8 +165,9 @@ class RaceApi {
         final String date = '20${yymmdd.substring(0, 2)}-${yymmdd.substring(2, 4)}-${yymmdd.substring(4, 6)}';
 
         for (final String code in line.substring(line.indexOf(':') + 1).split(',')) {
-          if (code.length == 4) {
-            keys.add(_runKey(date, code.substring(0, 2), code.substring(2, 4)));
+          // 頭の4文字が場所とレース番号、残りが距離（距離のない古い形でも読める）
+          if (code.length >= 4) {
+            keys[_runKey(date, code.substring(0, 2), code.substring(2, 4))] = code.substring(4);
           }
         }
       }
@@ -202,19 +204,20 @@ class RaceApi {
 
   /// 再生できるレースの一覧（新しい順。同じ日は場所・レース番号の順）
   static Future<List<RaceKey>> fetchAllReplayableRaces() async {
-    final Set<String> replayableRaces = await loadReplayableRaceKeys();
+    final Map<String, String> replayableRaces = await loadReplayableRaceKeys();
 
     // 一覧に入っている年（日付｜… の頭4文字）
-    final Set<int> years = <int>{for (final String key in replayableRaces) key.substring(0, 4).toInt() ?? 0}
+    final Set<int> years = <int>{for (final String key in replayableRaces.keys) key.substring(0, 4).toInt() ?? 0}
       ..remove(0);
 
-    // assets の一覧には開催回・日次・レース名がないので、年ごとのレースの一覧を API から取って突き合わせる（同時に聞く）
+    // 一覧のファイルには開催回・日次・レース名がないので、年ごとのレースの一覧を API から取って突き合わせる（同時に聞く）
     final List<List<RaceKey>> racesOfYears = await Future.wait(years.map(fetchRaceList));
 
     final List<RaceKey> races = <RaceKey>[
       for (final List<RaceKey> yearRaces in racesOfYears)
         for (final RaceKey race in yearRaces)
-          if (replayableRaces.contains(_runKey(race.date, race.bashoCode, race.race))) race,
+          if (replayableRaces[_runKey(race.date, race.bashoCode, race.race)] case final String course)
+            race.withCourse(course),
     ];
 
     races.sort((RaceKey a, RaceKey b) {

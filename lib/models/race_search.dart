@@ -14,6 +14,7 @@ class RaceKey {
     required this.race,
     required this.venue,
     required this.raceName,
+    this.course = '',
   });
 
   /// API の1行（日付・開催回・場所・日次・レース番号が入っている行）から作る
@@ -49,6 +50,33 @@ class RaceKey {
 
   /// レース名
   final String raceName;
+
+  /// 距離と芝・ダート（例：'1800ダ'・'1600芝'）。一覧のファイルから付ける。分からなければ空。
+  /// 同じレースかどうかの比べ方（== と hashCode）には使わない
+  final String course;
+
+  /// 距離と芝・ダートを付けたものを作る
+  RaceKey withCourse(String newCourse) {
+    return RaceKey(
+      date: date,
+      kaisuu: kaisuu,
+      bashoCode: bashoCode,
+      day: day,
+      race: race,
+      venue: venue,
+      raceName: raceName,
+      course: newCourse,
+    );
+  }
+
+  /// 一覧に出す距離の文字（例：'1800ダ' → 'ダ1800m'、障害の '2880芝ダ' → '芝ダ2880m'）。分からなければ空
+  String get courseLabel {
+    final String meters = RegExp(r'\d+').firstMatch(course)?.group(0) ?? '';
+
+    final String surface = course.replaceAll(RegExp(r'\d'), '');
+
+    return meters.isEmpty ? surface : '$surface${meters}m';
+  }
 
   /// 一覧に出す1行の文字（例：京都 10R 桃山ステークス）
   String get label => '$venue ${race}R $raceName';

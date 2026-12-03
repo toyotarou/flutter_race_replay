@@ -32,7 +32,7 @@ class FlatCourseScreen extends HookConsumerWidget {
         ? ref.watch(apiRaceReplayProvider(apiRequest.race))
         : ref.watch(raceReplayProvider(assetPath.value));
 
-    // 右の操作パネルに置く操作（データの切り替えと、3D画面へ）
+    // 右の操作パネルに置く操作（データの切り替えと、戻るボタン）
     final Widget headerActions = Column(
       mainAxisSize: MainAxisSize.min,
 
@@ -57,22 +57,11 @@ class FlatCourseScreen extends HookConsumerWidget {
             onSelectionChanged: (Set<String> selection) => assetPath.value = selection.first,
           ),
 
-        Row(
-          children: <Widget>[
-            // 前の画面（一覧かホーム）へ戻る
-            IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => context.pop()),
+        // 前の画面（一覧）へ戻る
+        Align(
+          alignment: Alignment.centerLeft,
 
-            Expanded(
-              child: TextButton(
-                onPressed: () => context.push('/race3d', extra: apiRequest),
-                child: const Text('3D再生'),
-              ),
-            ),
-
-            Expanded(
-              child: TextButton(onPressed: () => context.push('/model'), child: const Text('3D確認')),
-            ),
-          ],
+          child: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => context.pop()),
         ),
       ],
     );
@@ -134,7 +123,7 @@ class _RaceReplayView extends HookWidget {
 
   final RaceReplay race;
 
-  /// 上の右側に置く操作（データの切り替えと、3D画面へ）
+  /// 右の操作パネルに置く操作（データの切り替えと、戻るボタン）
   final Widget headerActions;
 
   /// 重ねる操作パネルの色（下のコースが少し透ける）
@@ -304,6 +293,14 @@ class _RaceReplayView extends HookWidget {
                     numberOfHorses: race.horses.length,
 
                     zoom: zoom,
+
+                    turf: race.surface == 'turf',
+
+                    turfStartMeters: OvalCourseShape.turfStartMetersFor(
+                      race.venue,
+                      race.distanceMeters,
+                      race.surface,
+                    ),
                   ),
                 ),
               ),
@@ -413,6 +410,8 @@ class _FlatCoursePainter extends CustomPainter {
     required this.currentSeconds,
     required this.numberOfHorses,
     required this.zoom,
+    required this.turf,
+    required this.turfStartMeters,
   });
 
   final OvalCourseShape course;
@@ -430,6 +429,18 @@ class _FlatCoursePainter extends CustomPainter {
 
   /// コースの拡大の具合（1 がそのまま）
   final double zoom;
+
+  /// 芝のレースなら true（走路を芝の色で塗る）。false はダート
+  final bool turf;
+
+  /// 芝スタートのダート戦で、スタートから芝の上を走る距離（m）。それ以外は 0
+  final double turfStartMeters;
+
+  /// 芝の走路の色（内馬場の芝と区別できるように、少し明るい緑）
+  static const Color turfTrackColor = Color(0xFF66AD47);
+
+  /// ダートの走路の色
+  static const Color dirtTrackColor = Color(0xFFB08850);
 
   /// コースの幅（m）。見やすくするため実際より太くしている
   static const double trackWidthMeters = 60;
@@ -466,14 +477,30 @@ class _FlatCoursePainter extends CustomPainter {
 
     canvas.translate(-bounds.center.dx, -bounds.center.dy);
 
-    // ダートの走路
+    // 走路（芝は明るい緑、ダートは砂の色）
     canvas.drawPath(
       course.buildLanePath(trackWidthMeters / 2),
       Paint()
-        ..color = const Color(0xFFB08850)
+        ..color = turf ? turfTrackColor : dirtTrackColor
         ..style = PaintingStyle.stroke
         ..strokeWidth = trackWidthMeters,
     );
+
+    // 芝スタートのダート戦は、スタートから芝の区間だけ緑で塗り重ねる
+    if (turfStartMeters > 0) {
+      canvas.drawPath(
+        course.buildLanePath(
+          trackWidthMeters / 2,
+          samples: 40,
+          fromLap: course.startLapPosition(raceDistance),
+          lengthMeters: turfStartMeters,
+        ),
+        Paint()
+          ..color = turfTrackColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = trackWidthMeters,
+      );
+    }
 
     // 内ラチと外ラチ
     final Paint railPaint = Paint()

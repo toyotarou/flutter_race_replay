@@ -25,6 +25,9 @@ const String runAnimationName = 'Gallop';
 /// ダートの走路の見た目（Fragment Shader）
 const String dirtMaterialSourcePath = 'assets/materials/dirt_track.fmat';
 
+/// 芝の走路の見た目（Fragment Shader）。地面の芝より明るい緑で、刈り込みの縞を細かくしてある
+const String turfTrackMaterialSourcePath = 'assets/materials/turf_track.fmat';
+
 /// 芝（地面）の見た目（Fragment Shader）
 const String turfMaterialSourcePath = 'assets/materials/turf_ground.fmat';
 
@@ -565,8 +568,9 @@ class _Race3dView extends HookWidget {
       }
     }
 
+    // 馬番ボタンを押すとその馬の視点。視点にしている馬をもう一度押すと解除して、先頭を追いかける
     void selectHorse(int? horseNumber) {
-      focusedHorseNumber.value = horseNumber;
+      focusedHorseNumber.value = horseNumber == focusedHorseNumber.value ? null : horseNumber;
 
       if (horseNumber != null) {
         overheadView.value = false;
@@ -988,19 +992,52 @@ class _Race3dView extends HookWidget {
 
     scene.add(ground);
 
-    // ダートの走路（Fragment Shader で砂のまだらと細かい粒を描く）
-    final scene3d.Material dirtMaterial = await scene3d.loadFmatMaterial(dirtMaterialSourcePath);
+    // 走路。芝のレースは芝（明るい緑の縞）、ダートのレースは砂のまだらと細かい粒（どちらも Fragment Shader）
+    final bool turf = race.surface == 'turf';
 
-    final scene3d.Node dirtTrack = scene3d.Node(
-      name: 'dirt_track',
+    final scene3d.Material trackMaterial = await scene3d.loadFmatMaterial(
+      turf ? turfTrackMaterialSourcePath : dirtMaterialSourcePath,
+    );
 
-      mesh: scene3d.Mesh(_buildBandGeometry(course, 0, trackWidthMeters), dirtMaterial),
+    final scene3d.Node track = scene3d.Node(
+      name: turf ? 'turf_track' : 'dirt_track',
+
+      mesh: scene3d.Mesh(_buildBandGeometry(course, 0, trackWidthMeters), trackMaterial),
     );
 
     // 走路も影を受けるだけ（自分の影は落とさない）
-    dirtTrack.castsShadows = false;
+    track.castsShadows = false;
 
-    scene.add(dirtTrack);
+    scene.add(track);
+
+    // 芝スタートのダート戦は、スタートから芝の区間だけ、ダートの上に芝の帯を少し浮かせて重ねる
+    final double turfStartMeters = OvalCourseShape.turfStartMetersFor(race.venue, race.distanceMeters, race.surface);
+
+    if (turfStartMeters > 0) {
+      final scene3d.Material turfStartMaterial = await scene3d.loadFmatMaterial(turfTrackMaterialSourcePath);
+
+      final scene3d.Node turfStart = scene3d.Node(
+        name: 'turf_start',
+
+        mesh: scene3d.Mesh(
+          _buildBandGeometry(
+            course,
+            0,
+            trackWidthMeters,
+            height: 0.01,
+            samples: 40,
+            fromLap: course.startLapPosition(race.distanceMeters.toDouble()),
+            lengthMeters: turfStartMeters,
+          ),
+
+          turfStartMaterial,
+        ),
+      );
+
+      turfStart.castsShadows = false;
+
+      scene.add(turfStart);
+    }
 
     // 内ラチと外ラチ（白い帯）
     final scene3d.UnlitMaterial railMaterial = _unlitMaterial(Colors.white);
@@ -1055,7 +1092,8 @@ class _Race3dView extends HookWidget {
     );
   }
 
-  /// コースに沿った帯（走路やラチ）の形を作る
+  /// コースに沿った帯（走路やラチ）の形を作る。
+  /// [lengthMeters] を渡すと、1周の位置 [fromLap] からその長さの分だけの帯にする（芝スタートの区間など）
   scene3d.MeshGeometry _buildBandGeometry(
     OvalCourseShape course,
 
@@ -1065,13 +1103,19 @@ class _Race3dView extends HookWidget {
     double height = 0,
 
     int samples = 480,
+
+    double fromLap = 0,
+
+    double? lengthMeters,
   }) {
+    final double length = lengthMeters ?? course.lapLength;
+
     final List<double> positions = <double>[];
 
     final List<double> normals = <double>[];
 
     for (int i = 0; i <= samples; i++) {
-      final double lapPosition = course.lapLength * i / samples;
+      final double lapPosition = fromLap + length * i / samples;
 
       final ui.Offset inner = course.pointAtLap(lapPosition, laneOffset: innerLane).position;
 
@@ -1223,7 +1267,7 @@ class _Race3dView extends HookWidget {
   scene3d.UnlitMaterial _unlitMaterial(Color color) => scene3d.UnlitMaterial()..baseColorFactor = _colorVector(color);
 }
 
-/// 画面上部の「先頭」と馬番のボタン（下に今の順位、その下に最終順位）
+/// 画面上部の馬番のボタン（下に今の順位、その下に最終順位）。押すとその馬の視点、もう一度押すと解除
 class _HorseSelectBar extends StatelessWidget {
   const _HorseSelectBar({
     required this.horseNumbers,
@@ -1273,22 +1317,6 @@ class _HorseSelectBar extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
 
         children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-
-            child: Center(
-              child: ChoiceChip(
-                label: const Text('先頭'),
-
-                selected: selectedHorseNumber == null,
-
-                showCheckmark: false,
-
-                onSelected: (_) => onSelected(null),
-              ),
-            ),
-          ),
-
           for (final int horseNumber in horseNumbers)
             Padding(
               padding: const EdgeInsets.only(right: 6),

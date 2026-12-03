@@ -1,0 +1,63 @@
+material {
+  name: "TurfTrack",
+  shading_model: lit,
+  parameters: [
+    { type: vec4, name: grass_color, hint: source_color, default: [0.40, 0.68, 0.28, 1.0] },
+    { type: float, name: stripe_width, default: 5.0 },
+    { type: float, name: stripe_strength, default: 0.08 },
+    { type: float, name: patch_strength, default: 0.15 },
+    { type: float, name: blade_strength, default: 0.10 },
+  ],
+}
+
+fragment {
+  // 0〜1 の値を、場所から決まった形で作る（同じ場所なら毎回同じ値）
+  float TurfHash(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+
+  // なめらかにつながる模様（まだら用）
+  float TurfNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = TurfHash(i);
+    float b = TurfHash(i + vec2(1.0, 0.0));
+    float c = TurfHash(i + vec2(0.0, 1.0));
+    float d = TurfHash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  }
+
+  void Surface(inout MaterialInputs material) {
+    vec2 p = GetWorldPosition().xz;
+
+    // 刈り込みの縞（stripe_width ごとに明るい帯と暗い帯）。境目はぼかしてちらつきを防ぐ
+    float wave = sin(6.2831853 * p.x / (material_params.stripe_width * 2.0));
+    float edge = max(fwidth(wave), 0.0001);
+    float stripe = smoothstep(-edge, edge, wave);
+
+    // ゆるいまだら（数m〜数十m）
+    float patches = TurfNoise(p * 0.05) * 0.6 + TurfNoise(p * 0.3) * 0.4;
+
+    // 細かい草の粒（約3cm）。遠くでは薄くする
+    vec2 bladeCell = p * 30.0;
+    float bladeSize = length(fwidth(bladeCell));
+    float bladeFade = 1.0 - smoothstep(0.5, 1.5, bladeSize);
+    float blade = (TurfHash(floor(bladeCell)) - 0.5) * bladeFade;
+
+    vec3 color = material_params.grass_color.rgb;
+    color *= 1.0 + (stripe - 0.5) * 2.0 * material_params.stripe_strength;
+    color *= 1.0 + (patches - 0.5) * 2.0 * material_params.patch_strength;
+    color *= 1.0 + blade * 2.0 * material_params.blade_strength;
+
+    material.base_color = vec4(color, 1.0);
+    material.normal = GetWorldNormal();
+    material.emissive = vec3(0.0);
+    material.metallic = 0.0;
+    material.roughness = 0.9;
+    material.occlusion = 1.0;
+    PrepareMaterial(material);
+  }
+}

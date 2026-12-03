@@ -163,9 +163,13 @@ class RaceSearchScreen extends HookConsumerWidget {
 
                 child: Row(
                   children: <Widget>[
-                    // 縦向きで幅が狭いので、日付とレース名を2行に分ける
+                    // 縦向きで幅が狭いので、「日付・芝ダートと距離」と「レース名」の2行に分ける
                     Expanded(
-                      child: Text('${race.date}\n${race.label}', maxLines: 2, overflow: TextOverflow.ellipsis),
+                      child: Text(
+                        '${race.date}  ${race.courseLabel}\n${race.label}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
 
                     _ReplayButtons(

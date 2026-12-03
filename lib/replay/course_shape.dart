@@ -57,6 +57,27 @@ class OvalCourseShape {
   /// 京都ダート（直線 329m → 楕円の直線 420m）に合わせた値
   static const double runOutAfterFinishMeters = 91;
 
+  /// 芝スタートのダート戦：競馬場 → 距離（m）→ スタートから芝の上を走る距離（m）。
+  /// どのコースが芝スタートかは JRA のコース紹介による。芝の長さは枠で違うので、だいたいの値（外枠ほど長い）
+  static const Map<String, Map<int, double>> dirtTurfStartMeters = <String, Map<int, double>>{
+    '東京': <int, double>{1600: 150},
+    '中山': <int, double>{1200: 150},
+    '阪神': <int, double>{1400: 120, 2000: 100},
+    '京都': <int, double>{1400: 100},
+    '中京': <int, double>{1400: 100},
+    '新潟': <int, double>{1200: 100},
+    '福島': <int, double>{1150: 100},
+  };
+
+  /// スタートから芝の上を走る距離（m）。芝スタートのダート戦でなければ 0
+  static double turfStartMetersFor(String venue, int distanceMeters, String surface) {
+    if (surface != 'dirt') {
+      return 0;
+    }
+
+    return dirtTurfStartMeters[venue]?[distanceMeters] ?? 0;
+  }
+
   /// 競馬場ごとのコースの大きさ（大体の値。芝は A コース、内回り・外回りがある所は外回り）
   static const Map<String, VenueCourseSize> venueSizes = <String, VenueCourseSize>{
     '札幌': (
@@ -209,20 +230,27 @@ class OvalCourseShape {
     return pointAtLap(lapPosition, laneOffset: laneOffset);
   }
 
-  /// コースの線（ラチなど）を描くための Path
-  Path buildLanePath(double laneOffset, {int samples = 400}) {
+  /// コースの線（ラチなど）を描くための Path。
+  /// [lengthMeters] を渡すと、1周の位置 [fromLap] からその長さの分だけの線にする（芝スタートの区間など）
+  Path buildLanePath(double laneOffset, {int samples = 400, double fromLap = 0, double? lengthMeters}) {
+    final double length = lengthMeters ?? lapLength;
     final Path path = Path();
     for (int i = 0; i <= samples; i++) {
-      final Offset point = pointAtLap(lapLength * i / samples, laneOffset: laneOffset).position;
+      final Offset point = pointAtLap(fromLap + length * i / samples, laneOffset: laneOffset).position;
       if (i == 0) {
         path.moveTo(point.dx, point.dy);
       } else {
         path.lineTo(point.dx, point.dy);
       }
     }
-    path.close();
+    if (lengthMeters == null) {
+      path.close();
+    }
     return path;
   }
+
+  /// レースのスタート地点の、1周の位置（m）
+  double startLapPosition(double raceDistance) => finishLapPosition - raceDistance;
 
   /// コース全体が入る四角形（m）
   Rect bounds({double margin = 0}) {
