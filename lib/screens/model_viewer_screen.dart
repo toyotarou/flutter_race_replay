@@ -6,7 +6,7 @@ import 'package:flutter_scene/scene.dart' as scene3d;
 import 'package:go_router/go_router.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 
-/// 試しに表示する3Dモデル（キツネで確かめたあと、白馬に切り替え）
+/// 確認する3Dモデル（レースで走らせている白馬）
 const String testModelSourcePath = 'assets/models/WhiteHorse.glb';
 
 /// 最初に再生する動きの名前
@@ -167,7 +167,7 @@ class ModelViewerScreen extends HookWidget {
 
     // 重ねる操作パネルの色（下の3Dが少し透ける）
     final BoxDecoration panelDecoration = BoxDecoration(
-      color: Colors.white.withValues(alpha: 0.75),
+      color: Colors.black.withValues(alpha: 0.6),
       borderRadius: BorderRadius.circular(12),
     );
 

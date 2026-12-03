@@ -9,12 +9,14 @@ import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 
+import '../data/race_api.dart';
 import '../models/race_replay.dart';
+import '../models/race_search.dart';
 import '../replay/course_shape.dart';
 import '../replay/position_calculator.dart';
-import 'flat_course_screen.dart';
+import '../utility/functions.dart';
 
-/// 馬の代わりに走らせる3Dモデル（今はキツネ）
+/// 走らせる馬の3Dモデル（白馬。黒馬は色を塗りかえて作る）
 const String runnerModelSourcePath = 'assets/models/WhiteHorse.glb';
 
 /// 走らせるときに再生する動きの名前
@@ -32,38 +34,46 @@ const String skyMaterialSourcePath = 'assets/materials/race_sky.fmat';
 /// カメラの縦の視野角（ラジアン）。45度
 const double cameraFovRadians = 45 * math.pi / 180;
 
-/// 黒馬で走らせる馬番（お試し。レース選択ができたら、馬から検索した馬にする）
+/// お試しの桃山Sで黒馬にする馬番
 const int trialBlackHorseNumber = 2;
 
-/// 段階2：3Dのコースで走らせる画面
+/// 3Dのコースで馬を走らせる画面
 class Race3dScreen extends HookConsumerWidget {
-  const Race3dScreen({super.key});
+  const Race3dScreen({super.key, this.request});
+
+  /// 再生するレース（ホームの一覧から選んだとき）。null ならお試しの桃山S（assets の JSON）
+  final ReplayRequest? request;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // final AsyncValue<RaceReplay> raceAsync = ref.watch(raceReplayProvider(fullRaceAssetPath));
+    // レースの画面は横向きで見せる（閉じたら縦向きに戻る）
+    useLandscapeOrientation();
 
-    /// 読み込むレースのファイル（全データ／最低限データ）
+    /// お試しの桃山Sで読み込むファイル（全データ／最低限データ）
     final ValueNotifier<String> assetPath = useState(fullRaceAssetPath);
 
-    final AsyncValue<RaceReplay> raceAsync = ref.watch(raceReplayProvider(assetPath.value));
+    final ReplayRequest? apiRequest = request;
 
-    // 全データと最低限データの切り替え（上のバーの左に置く）
-    final Widget dataSelector = SegmentedButton<String>(
-      segments: const <ButtonSegment<String>>[
-        // ignore: always_specify_types
-        ButtonSegment(value: fullRaceAssetPath, label: Text('全データ')),
+    final AsyncValue<RaceReplay> raceAsync = apiRequest != null
+        ? ref.watch(apiRaceReplayProvider(apiRequest.race))
+        : ref.watch(raceReplayProvider(assetPath.value));
 
-        // ignore: always_specify_types
-        ButtonSegment(value: minimumRaceAssetPath, label: Text('最低限')),
-      ],
+    // 全データと最低限データの切り替え（上のバーの左に置く）。お試しの桃山Sのときだけ出す
+    final Widget? dataSelector = apiRequest != null
+        ? null
+        : SegmentedButton<String>(
+            segments: const <ButtonSegment<String>>[
+              ButtonSegment<String>(value: fullRaceAssetPath, label: Text('全データ')),
 
-      selected: <String>{assetPath.value},
+              ButtonSegment<String>(value: minimumRaceAssetPath, label: Text('最低限')),
+            ],
 
-      showSelectedIcon: false,
+            selected: <String>{assetPath.value},
 
-      onSelectionChanged: (Set<String> selection) => assetPath.value = selection.first,
-    );
+            showSelectedIcon: false,
+
+            onSelectionChanged: (Set<String> selection) => assetPath.value = selection.first,
+          );
 
     // 読み込み中・失敗のときも、戻るボタンと切り替えは出しておく
     Widget messageView(Widget message) {
@@ -79,7 +89,7 @@ class Race3dScreen extends HookConsumerWidget {
                 padding: const EdgeInsets.only(right: 8),
 
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.75),
+                  color: Colors.black.withValues(alpha: 0.6),
 
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -90,7 +100,7 @@ class Race3dScreen extends HookConsumerWidget {
                   children: <Widget>[
                     IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => context.pop()),
 
-                    dataSelector,
+                    ?dataSelector,
                   ],
                 ),
               ),
@@ -100,30 +110,21 @@ class Race3dScreen extends HookConsumerWidget {
       );
     }
 
-    // return Scaffold(
-    //   body: raceAsync.when(
-    //     loading: () => const Center(child: CircularProgressIndicator()),
-    //
-    //     error: (Object error, StackTrace stack) => Center(child: Text('読み込みに失敗しました\n$error')),
-    //
-    //     data: (RaceReplay race) => _Race3dView(race: race),
-    //   ),
-    // );
     return Scaffold(
       body: raceAsync.when(
         loading: () => messageView(const CircularProgressIndicator()),
 
         error: (Object error, StackTrace stack) => messageView(Text('読み込みに失敗しました\n$error')),
 
-        // ファイルを切り替えたら、3Dの場面を作り直す（key を変えると新しく作られる）
-        data: (RaceReplay race) =>
-            // ignore: always_specify_types
-            _Race3dView(
-              // ignore: always_specify_types
-              key: ValueKey(assetPath.value),
+        // レース（またはお試しのファイル）が変わったら、3Dの場面を作り直す（key を変えると新しく作られる）
+        data: (RaceReplay race) => _Race3dView(
+              key: ValueKey<Object>(apiRequest?.race ?? assetPath.value),
               race: race,
               dataSelector: dataSelector,
-              blackHorseNumber: trialBlackHorseNumber,
+              // 馬から探したときは、その馬を黒馬にする。お試しの桃山Sは2番
+              blackHorseNumber: apiRequest == null
+                  ? trialBlackHorseNumber
+                  : _horseNumberOf(race, apiRequest.blackHorseName),
             ),
       ),
     );
@@ -132,18 +133,17 @@ class Race3dScreen extends HookConsumerWidget {
 
 //////////////////////////////////////
 
+/// 3Dの場面を作って、再生・カメラ・操作パネルを受け持つ
 class _Race3dView extends HookWidget {
-  // const _Race3dView({required this.race});
-  // const _Race3dView({super.key, required this.race, required this.dataSelector});
-  const _Race3dView({super.key, required this.race, required this.dataSelector, this.blackHorseNumber});
+  const _Race3dView({super.key, required this.race, this.dataSelector, this.blackHorseNumber});
 
   final RaceReplay race;
 
   /// 黒馬で走らせる馬番（null なら全頭白馬）
   final int? blackHorseNumber;
 
-  /// 全データと最低限データの切り替え（上のバーの左に置く）
-  final Widget dataSelector;
+  /// 全データと最低限データの切り替え（上のバーの左に置く）。null なら出さない（API のレースのとき）
+  final Widget? dataSelector;
 
   /// ゴール後も走らせておく時間（秒）
   static const double afterFinishSeconds = 3;
@@ -151,7 +151,7 @@ class _Race3dView extends HookWidget {
   /// コースの幅（m）。3Dでは実際に近い幅にする
   static const double trackWidthMeters = 25;
 
-  /// キツネの体の長さ（m）。馬に近い大きさに合わせる
+  /// 馬のモデルの体の長さ（m）。実際の馬に近い大きさに合わせる
   static const double runnerLengthMeters = 2.4;
 
   /// モデルの大きさが測れなかったときの縮め方
@@ -169,7 +169,7 @@ class _Race3dView extends HookWidget {
   /// ゼッケンの縦の長さ（m）
   static const double clothHeightMeters = 0.55;
 
-  /// ゼッケンの中心の高さを、キツネの高さの何割にするか
+  /// ゼッケンの中心の高さを、モデルの高さの何割にするか
   static const double clothHeightRatio = 0.62;
 
   /// ゼッケンを体の横から少し浮かせる距離（m）。体にめり込まないように
@@ -218,8 +218,8 @@ class _Race3dView extends HookWidget {
   /// 馬の視点：見ている先の高さ（m）
   static const double riderLookHeightMeters = 1.2;
 
-  /// 上の操作パーツ（戻るボタンと馬番ボタン）の高さ
-  static const double topBarHeight = 70;
+  /// 上の操作パーツ（戻るボタンと馬番ボタン）の高さ。馬番の○・今の順位・最終順位と、黒馬の白い枠が入る高さ
+  static const double topBarHeight = 96;
 
   /// 太陽のある向き（race_sky.fmat の sun_direction と同じ値にして、空の太陽と影の向きをそろえる）
   static final vm.Vector3 sunDirection = vm.Vector3(0.3, 0.5, -0.6);
@@ -242,7 +242,7 @@ class _Race3dView extends HookWidget {
   /// 俯瞰の拡大：一番小さいとき（コース全体が見える大きさ）
   static const double minimumOverheadZoom = 1;
 
-  /// 俯瞰の拡大：一番大きいとき（8倍）
+  /// 俯瞰の拡大：一番大きいとき（40倍）
   static const double maximumOverheadZoom = 40;
 
   /// 俯瞰で見ている中心を動かせる範囲（地面の大きさの半分・m）
@@ -251,8 +251,6 @@ class _Race3dView extends HookWidget {
 
   @override
   Widget build(BuildContext context) {
-    // const OvalCourseShape course = OvalCourseShape.kyotoDirt;
-
     // レースの競馬場と芝・ダートから、コースの形を決める
     final OvalCourseShape course = OvalCourseShape.forRace(race.venue, race.surface);
 
@@ -311,7 +309,7 @@ class _Race3dView extends HookWidget {
     /// 2本指で触り始めたときの拡大の具合
     final ObjectRef<double> zoomAtGestureStart = useRef(1.0);
 
-    // コースとキツネを作る
+    // コースと馬を作る（モデルの読み込みに時間がかかるので、作り終わるまでは読み込み中を出す）
     useEffect(() {
       bool disposed = false;
 
@@ -323,8 +321,8 @@ class _Race3dView extends HookWidget {
             return;
           }
 
-          //          _buildCourse(scene, course);
           await _buildCourse(scene, course);
+
           if (disposed) {
             return;
           }
@@ -332,12 +330,12 @@ class _Race3dView extends HookWidget {
           for (final HorseTrack track in tracks) {
             final int horseNumber = track.horse.horseNumber;
 
-            final int frame = _frameNumber(horseNumber, numberOfHorses);
+            final int frame = frameNumberOf(horseNumber, numberOfHorses);
 
             // 位置と向きを持つ入れ物
             final scene3d.Node runner = scene3d.Node(name: 'horse_$horseNumber');
 
-            // キツネを読み込んで、馬くらいの大きさに縮める
+            // モデルを読み込んで、実際の馬くらいの大きさに縮める
             final scene3d.Node model = await scene3d.loadScene(runnerModelSourcePath);
 
             if (disposed) {
@@ -374,6 +372,8 @@ class _Race3dView extends HookWidget {
                 clothCenterZ = (bounds.min.z + size.z / 2) * modelScale;
               }
             }
+
+            // 大きさを変える入れ物（runner は位置と向き、scaler は大きさ、と役目を分ける）
             final scene3d.Node scaler = scene3d.Node(name: 'scaler_$horseNumber');
 
             scaler.scale = vm.Vector3.all(modelScale);
@@ -384,19 +384,9 @@ class _Race3dView extends HookWidget {
 
             // 頭の上の枠色の玉
             final scene3d.PhysicallyBasedMaterial markerMaterial = scene3d.PhysicallyBasedMaterial()
-              ..baseColorFactor = _frameColor(frame)
+              ..baseColorFactor = _colorVector(frameColorOf(frame))
               ..metallicFactor = 0
               ..roughnessFactor = 0.6;
-
-            // runner.add(
-            //   scene3d.Node(
-            //     name: 'marker_$horseNumber',
-            //
-            //     localTransform: vm.Matrix4.translation(vm.Vector3(0, markerHeightMeters, 0)),
-            //
-            //     mesh: scene3d.Mesh(scene3d.SphereGeometry(radius: markerRadiusMeters), markerMaterial),
-            //   ),
-            // );
 
             final scene3d.Node marker = scene3d.Node(
               name: 'marker_$horseNumber',
@@ -620,17 +610,15 @@ class _Race3dView extends HookWidget {
 
         raceDistance,
 
-        // laneOffset: _laneOffsetFor(track.horse.horseNumber, numberOfHorses),
         laneOffset: lanePlan.laneAt(track.horse.horseNumber, currentSeconds),
       );
 
       final scene3d.Node? node = horseNodes[track.horse.horseNumber];
 
       if (node != null) {
-        // node.position = _toWorld(point.position, horseRadiusMeters);
         node.position = _toWorld(point.position, 0);
 
-        // モデルの前を、進む向きに合わせる（このキツネは -Z が前）
+        // モデルの前を、進む向きに合わせる（このモデルは -Z が前）
         node.rotation = vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), point.headingRadians - math.pi / 2);
       }
     }
@@ -656,7 +644,6 @@ class _Race3dView extends HookWidget {
     ({vm.Vector3 eye, vm.Vector3 target}) buildCameraPose() {
       // 選んだ馬の視点
       if (focusedHorse != null && focusedDistance != null) {
-        // final double lane = _laneOffsetFor(focusedHorse.horseNumber, numberOfHorses);
         final double lane = lanePlan.laneAt(focusedHorse.horseNumber, currentSeconds);
 
         final CoursePoint eye = course.pointForRace(
@@ -684,8 +671,6 @@ class _Race3dView extends HookWidget {
 
       // 俯瞰
       if (overheadView.value) {
-        // return (eye: vm.Vector3(0, 320, -620), target: vm.Vector3(0, 0, 0));
-
         // 見ている中心に、拡大したぶんだけカメラを近づける
         final vm.Vector3 target = vm.Vector3(overheadCenter.value.x, 0, overheadCenter.value.y);
 
@@ -728,8 +713,6 @@ class _Race3dView extends HookWidget {
     } else if (!ready.value) {
       sceneArea = const Center(child: CircularProgressIndicator());
     } else {
-      // sceneArea = scene3d.SceneView(scene, camera: camera);
-
       // 俯瞰のときだけ：2本指で広げると拡大、指でずらすとカメラが同じ向きに動く、2回タップで元に戻す
       final double viewHeight = MediaQuery.sizeOf(context).height;
 
@@ -754,25 +737,13 @@ class _Race3dView extends HookWidget {
                 // 斜めから見ているので、縦の動きは地面の上では長くなる
                 final double depthFactor = overheadCameraOffset.length / overheadCameraOffset.y;
 
-                // overheadCenter.value = vm.Vector2(
-                //   (overheadCenter.value.x + details.focalPointDelta.dx * metersPerPixel).clamp(
-                //     -groundHalfWidthMeters,
-                //     groundHalfWidthMeters,
-                //   ),
-                //   (overheadCenter.value.y + details.focalPointDelta.dy * metersPerPixel * depthFactor).clamp(
-                //     -groundHalfDepthMeters,
-                //     groundHalfDepthMeters,
-                //   ),
-                // );
-
-                // 指を動かした向きに合わせて、見ている中心を動かす
-                // （左右は引く、上下は足す）
+                // 指を動かした向きに合わせて、見ている中心を動かす。
+                // カメラはコースを向こう側（+z）へ見ているので、画面の左右は地面の x と逆向き、上下は z と同じ向きになる
                 overheadCenter.value = vm.Vector2(
                   (overheadCenter.value.x - details.focalPointDelta.dx * metersPerPixel).clamp(
                     -groundHalfWidthMeters,
                     groundHalfWidthMeters,
                   ),
-                  // (overheadCenter.value.y - details.focalPointDelta.dy * metersPerPixel * depthFactor).clamp(
                   (overheadCenter.value.y + details.focalPointDelta.dy * metersPerPixel * depthFactor).clamp(
                     -groundHalfDepthMeters,
                     groundHalfDepthMeters,
@@ -796,7 +767,7 @@ class _Race3dView extends HookWidget {
     }
 
     /// 操作パーツを乗せる半透明の板の色
-    final Color panelColor = Colors.white.withValues(alpha: 0.75);
+    final Color panelColor = Colors.black.withValues(alpha: 0.6);
 
     return Stack(
       children: <Widget>[
@@ -824,7 +795,7 @@ class _Race3dView extends HookWidget {
                     children: <Widget>[
                       IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => context.pop()),
 
-                      dataSelector,
+                      ?dataSelector,
 
                       Expanded(
                         child: _HorseSelectBar(
@@ -836,9 +807,20 @@ class _Race3dView extends HookWidget {
 
                           currentRanks: currentRanks,
 
+                          // 最終順位（レースの結果の着順）
+                          finalRanks: <int, int>{
+                            for (final HorseResult horse in race.horses) horse.horseNumber: horse.finishingPosition,
+                          },
+
+                          // 馬から探したときの黒馬（白い枠で囲む）
+                          blackHorseNumber: blackHorseNumber,
+
                           onSelected: selectHorse,
                         ),
                       ),
+
+                      // レース情報（右端）
+                      _RaceInfo(race: race),
                     ],
                   ),
                 ),
@@ -899,17 +881,13 @@ class _Race3dView extends HookWidget {
 
                       SegmentedButton<double>(
                         segments: const <ButtonSegment<double>>[
-                          // ignore: always_specify_types
-                          ButtonSegment(value: 1, label: Text('×1')),
+                          ButtonSegment<double>(value: 1, label: Text('×1')),
 
-                          // ignore: always_specify_types
-                          ButtonSegment(value: 2, label: Text('×2')),
+                          ButtonSegment<double>(value: 2, label: Text('×2')),
 
-                          // ignore: always_specify_types
-                          ButtonSegment(value: 4, label: Text('×4')),
+                          ButtonSegment<double>(value: 4, label: Text('×4')),
 
-                          // ignore: always_specify_types
-                          ButtonSegment(value: 8, label: Text('×8')),
+                          ButtonSegment<double>(value: 8, label: Text('×8')),
                         ],
 
                         selected: <double>{playbackSpeed.value},
@@ -923,11 +901,9 @@ class _Race3dView extends HookWidget {
 
                       SegmentedButton<bool>(
                         segments: const <ButtonSegment<bool>>[
-                          // ignore: always_specify_types
-                          ButtonSegment(value: false, label: Text('追走')),
+                          ButtonSegment<bool>(value: false, label: Text('追走')),
 
-                          // ignore: always_specify_types
-                          ButtonSegment(value: true, label: Text('俯瞰')),
+                          ButtonSegment<bool>(value: true, label: Text('俯瞰')),
                         ],
 
                         selected: <bool>{overheadView.value},
@@ -941,10 +917,25 @@ class _Race3dView extends HookWidget {
                         child: Slider(value: progress, onChanged: seek),
                       ),
 
+                      // 今の秒数と、その下にレース全体の秒数（スライダーの右端の秒数。ゴール後に走り抜ける分も入る）
                       SizedBox(
                         width: 80,
 
-                        child: Text('${currentSeconds.toStringAsFixed(1)} 秒', textAlign: TextAlign.right),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+
+                          crossAxisAlignment: CrossAxisAlignment.end,
+
+                          children: <Widget>[
+                            Text('${currentSeconds.toStringAsFixed(1)} 秒'),
+
+                            Text(
+                              '/ ${endSeconds.toStringAsFixed(1)} 秒',
+
+                              style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.7)),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -983,16 +974,7 @@ class _Race3dView extends HookWidget {
     // 地面（芝。Fragment Shader で刈り込みの縞とまだらを描く）
     final scene3d.Material turfMaterial = await scene3d.loadFmatMaterial(turfMaterialSourcePath);
 
-    // scene.add(
-    //   scene3d.Node(
-    //     name: 'ground',
-    //
-    //     localTransform: vm.Matrix4.translation(vm.Vector3(0, -0.05, 0)),
-    //
-    //     mesh: scene3d.Mesh(scene3d.PlaneGeometry(width: 1400, depth: 1000), turfMaterial),
-    //   ),
-    // );
-
+    // 走路より少し下げて、重なってちらつかないようにする
     final scene3d.Node ground = scene3d.Node(
       name: 'ground',
 
@@ -1008,14 +990,6 @@ class _Race3dView extends HookWidget {
 
     // ダートの走路（Fragment Shader で砂のまだらと細かい粒を描く）
     final scene3d.Material dirtMaterial = await scene3d.loadFmatMaterial(dirtMaterialSourcePath);
-
-    // scene.add(
-    //   scene3d.Node(
-    //     name: 'dirt_track',
-    //
-    //     mesh: scene3d.Mesh(_buildBandGeometry(course, 0, trackWidthMeters), dirtMaterial),
-    //   ),
-    // );
 
     final scene3d.Node dirtTrack = scene3d.Node(
       name: 'dirt_track',
@@ -1132,7 +1106,7 @@ class _Race3dView extends HookWidget {
     );
   }
 
-  /// ゼッケン1枚の形（キツネの入れ物から見た位置。side は 1 か -1 で左右）
+  /// ゼッケン1枚の形（馬の入れ物から見た位置。side は 1 か -1 で左右）
   ///
   /// 外から見たときに数字が裏返らないように、左右で絵の貼り方を逆にしている。
   scene3d.MeshGeometry _buildClothGeometry({
@@ -1183,13 +1157,11 @@ class _Race3dView extends HookWidget {
 
     final ui.Rect rect = Rect.fromLTWH(0, 0, imageWidth.toDouble(), imageHeight.toDouble());
 
-    final vm.Vector4 color = _frameColor(frame);
-
     final ui.PictureRecorder recorder = ui.PictureRecorder();
 
     final ui.Canvas canvas = Canvas(recorder);
 
-    canvas.drawRect(rect, Paint()..color = Color.from(alpha: 1, red: color.x, green: color.y, blue: color.z));
+    canvas.drawRect(rect, Paint()..color = frameColorOf(frame));
 
     canvas.drawRect(
       rect.deflate(4),
@@ -1204,7 +1176,7 @@ class _Race3dView extends HookWidget {
       text: TextSpan(
         text: '$horseNumber',
 
-        style: TextStyle(color: _frameTextColor(frame), fontSize: 88, fontWeight: FontWeight.bold),
+        style: TextStyle(color: frameTextColorOf(frame), fontSize: 88, fontWeight: FontWeight.bold),
       ),
 
       textDirection: TextDirection.ltr,
@@ -1248,19 +1220,23 @@ class _Race3dView extends HookWidget {
   }
 
   /// 光の当たり方に関係なく、その色のまま見える材質
-  scene3d.UnlitMaterial _unlitMaterial(Color color) =>
-      scene3d.UnlitMaterial()..baseColorFactor = vm.Vector4(color.r, color.g, color.b, 1);
+  scene3d.UnlitMaterial _unlitMaterial(Color color) => scene3d.UnlitMaterial()..baseColorFactor = _colorVector(color);
 }
 
-/// 画面上部の「先頭」と馬番のボタン（下に今の順位）
+/// 画面上部の「先頭」と馬番のボタン（下に今の順位、その下に最終順位）
 class _HorseSelectBar extends StatelessWidget {
   const _HorseSelectBar({
     required this.horseNumbers,
     required this.numberOfHorses,
     required this.selectedHorseNumber,
     required this.currentRanks,
+    required this.finalRanks,
+    this.blackHorseNumber,
     required this.onSelected,
   });
+
+  /// 黒馬を囲む白い枠の太さ
+  static const double blackHorseBorderWidth = 3;
 
   final List<int> horseNumbers;
 
@@ -1270,12 +1246,27 @@ class _HorseSelectBar extends StatelessWidget {
 
   final Map<int, int> currentRanks;
 
+  /// 最終順位（馬番 → 着順。0 は取消・中止など）
+  final Map<int, int> finalRanks;
+
+  /// 黒馬の馬番（null なら黒馬なし）
+  final int? blackHorseNumber;
+
   final ValueChanged<int?> onSelected;
 
   @override
   Widget build(BuildContext context) {
+    // 順位の文字（選んでいる馬は太字）
+    TextStyle rankStyle(int horseNumber) {
+      return TextStyle(
+        fontSize: 12,
+
+        fontWeight: selectedHorseNumber == horseNumber ? FontWeight.bold : FontWeight.normal,
+      );
+    }
+
     return SizedBox(
-      height: 70,
+      height: _Race3dView.topBarHeight,
       child: ListView(
         scrollDirection: Axis.horizontal,
 
@@ -1305,32 +1296,50 @@ class _HorseSelectBar extends StatelessWidget {
               child: GestureDetector(
                 onTap: () => onSelected(horseNumber),
 
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
+                // 黒馬は「馬番の○・今の順位・最終順位」をまとめて白い枠で囲む（ほかの馬は同じ大きさの透明な枠）
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
 
-                  children: <Widget>[
-                    _FrameChip(
-                      horseNumber: horseNumber,
-
-                      numberOfHorses: numberOfHorses,
-
-                      size: 40,
-
-                      selected: selectedHorseNumber == horseNumber,
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                      color: horseNumber == blackHorseNumber ? Colors.white : Colors.transparent,
+                      width: blackHorseBorderWidth,
                     ),
 
-                    const SizedBox(height: 2),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
 
-                    Text(
-                      currentRanks[horseNumber] == null ? '-' : '${currentRanks[horseNumber]}位',
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
 
-                      style: TextStyle(
-                        fontSize: 12,
+                    children: <Widget>[
+                      _FrameChip(
+                        horseNumber: horseNumber,
 
-                        fontWeight: selectedHorseNumber == horseNumber ? FontWeight.bold : FontWeight.normal,
+                        numberOfHorses: numberOfHorses,
+
+                        size: 40,
+
+                        selected: selectedHorseNumber == horseNumber,
                       ),
-                    ),
-                  ],
+
+                      const SizedBox(height: 2),
+
+                      // 今の順位
+                      Text(
+                        currentRanks[horseNumber] == null ? '-' : '${currentRanks[horseNumber]}位',
+
+                        style: rankStyle(horseNumber),
+                      ),
+
+                      // 最終順位（見出しなしで「X位」。取消・中止などは「-」）
+                      Text(
+                        (finalRanks[horseNumber] ?? 0) > 0 ? '${finalRanks[horseNumber]}位' : '-',
+
+                        style: rankStyle(horseNumber),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1339,6 +1348,52 @@ class _HorseSelectBar extends StatelessWidget {
     );
   }
 }
+
+/// 上のバーの右端に出すレース情報（例：2026-05-30 京都 10R / 桃山ステークス / ダ1800m 良）
+class _RaceInfo extends StatelessWidget {
+  const _RaceInfo({required this.race});
+
+  final RaceReplay race;
+
+  @override
+  Widget build(BuildContext context) {
+    final String surfaceLabel = switch (race.surface) {
+      'turf' => '芝',
+      'dirt' => 'ダ',
+      _ => '',
+    };
+
+    final TextStyle smallStyle = TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.8));
+
+    // 馬番の列（左）を押しつぶさないように、幅に上限をつけて、長いレース名は「…」で切る
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 200),
+
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+
+        crossAxisAlignment: CrossAxisAlignment.end,
+
+        children: <Widget>[
+          Text('${race.raceDate} ${race.venue} ${race.raceNumber}R', style: smallStyle, maxLines: 1),
+
+          Text(
+            race.raceName,
+            style: const TextStyle(fontWeight: FontWeight.bold),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+
+          Text('$surfaceLabel${race.distanceMeters}m ${race.trackCondition}', style: smallStyle, maxLines: 1),
+        ],
+      ),
+    );
+  }
+}
+
+//////////////////////////////////////
 
 /// 左上に出す順位表（上位5頭）
 class _StandingsPanel extends StatelessWidget {
@@ -1407,9 +1462,7 @@ class _FrameChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final int frame = _frameNumber(horseNumber, numberOfHorses);
-
-    final vm.Vector4 color = _frameColor(frame);
+    final int frame = frameNumberOf(horseNumber, numberOfHorses);
 
     return Container(
       width: size,
@@ -1419,7 +1472,7 @@ class _FrameChip extends StatelessWidget {
       alignment: Alignment.center,
 
       decoration: BoxDecoration(
-        color: Color.from(alpha: 1, red: color.x, green: color.y, blue: color.z),
+        color: frameColorOf(frame),
 
         shape: BoxShape.circle,
 
@@ -1429,7 +1482,7 @@ class _FrameChip extends StatelessWidget {
       child: Text(
         '$horseNumber',
 
-        style: TextStyle(fontSize: size * 0.55, fontWeight: FontWeight.bold, color: _frameTextColor(frame)),
+        style: TextStyle(fontSize: size * 0.55, fontWeight: FontWeight.bold, color: frameTextColorOf(frame)),
       ),
     );
   }
@@ -1442,75 +1495,19 @@ vm.Vector3 _toWorld(Offset point, double height) => vm.Vector3(point.dx, height,
 
 //////////////////////////////////////
 
-// 馬番ごとに走る位置（内ラチからの距離）を固定する。仮の置き方
-// （RaceLanePlan で内外の位置を決めるようにしたので、使わなくなった）
-// double _laneOffsetFor(int horseNumber, int numberOfHorses) {
-//   const double innerMargin = 2.0;
-//
-//   const double outerMargin = 3.0;
-//
-//   const double usableWidth = _Race3dView.trackWidthMeters - innerMargin - outerMargin;
-//
-//   final double step = usableWidth / math.max(numberOfHorses - 1, 1);
-//
-//   return innerMargin + (horseNumber - 1) * step;
-// }
-
-//////////////////////////////////////
-
-/// 馬番から枠番を求める（JRA の決め方。18頭立ては未対応）
-int _frameNumber(int horseNumber, int numberOfHorses) {
-  if (numberOfHorses <= 8) {
-    return horseNumber.clamp(1, 8);
+/// 馬名から、そのレースでの馬番を探す。見つからなければ null
+int? _horseNumberOf(RaceReplay race, String? horseName) {
+  if (horseName == null) {
+    return null;
   }
 
-  final int singleFrames = math.max(16 - numberOfHorses, 0);
-
-  if (horseNumber <= singleFrames) {
-    return horseNumber;
+  for (final HorseResult horse in race.horses) {
+    if (horse.name == horseName) {
+      return horse.horseNumber;
+    }
   }
 
-  final int frame = singleFrames + ((horseNumber - singleFrames + 1) ~/ 2);
-
-  return frame.clamp(1, 8);
-}
-
-//////////////////////////////////////
-
-/// 枠の色（3D用。赤・緑・青・不透明度を 0〜1 で持つ）
-vm.Vector4 _frameColor(int frame) {
-  switch (frame) {
-    case 1:
-      return vm.Vector4(1.00, 1.00, 1.00, 1);
-    case 2:
-      return vm.Vector4(0.13, 0.13, 0.13, 1);
-    case 3:
-      return vm.Vector4(0.90, 0.22, 0.21, 1);
-    case 4:
-      return vm.Vector4(0.12, 0.53, 0.90, 1);
-    case 5:
-      return vm.Vector4(0.99, 0.85, 0.21, 1);
-    case 6:
-      return vm.Vector4(0.26, 0.63, 0.28, 1);
-    case 7:
-      return vm.Vector4(0.98, 0.55, 0.00, 1);
-    default:
-      return vm.Vector4(0.96, 0.56, 0.69, 1);
-  }
-}
-
-//////////////////////////////////////
-
-/// 枠の色の上に乗せる文字の色
-Color _frameTextColor(int frame) {
-  switch (frame) {
-    case 1:
-    case 5:
-    case 8:
-      return Colors.black;
-    default:
-      return Colors.white;
-  }
+  return null;
 }
 
 //////////////////////////////////////
@@ -1530,3 +1527,8 @@ scene3d.Node? _findNodeByName(scene3d.Node node, String name) {
 
   return null;
 }
+
+//////////////////////////////////////
+
+/// 色を3Dの材質に渡す形（赤・緑・青・不透明度を 0〜1）にする
+vm.Vector4 _colorVector(Color color) => vm.Vector4(color.r, color.g, color.b, color.a);

@@ -1,6 +1,6 @@
 import '../utility/functions.dart';
 
-/// 1レース分のデータ（assets/races/*.json の中身）
+/// 1レース分の再生用データ（お試しの assets/races/*.json の中身か、API から作ったもの）
 class RaceReplay {
   RaceReplay({
     required this.raceDate,
@@ -14,8 +14,7 @@ class RaceReplay {
   });
 
   factory RaceReplay.fromJson(Map<String, dynamic> json) {
-    // ignore: always_specify_types
-    final horsesJson = json['horses'];
+    final Object? horsesJson = json['horses'];
     return RaceReplay(
       raceDate: json['raceDate']?.toString() ?? '',
       venue: json['venue']?.toString() ?? '',
@@ -30,13 +29,25 @@ class RaceReplay {
     );
   }
 
+  /// 日付（例：2026-05-30）
   final String raceDate;
+
+  /// 競馬場（例：京都）
   final String venue;
+
   final int raceNumber;
+
   final String raceName;
+
   final int distanceMeters;
+
+  /// 'turf'（芝）か 'dirt'（ダート）。分からなければ空
   final String surface;
+
+  /// 馬場状態（例：良）
   final String trackCondition;
+
+  /// 全出走馬（タイムのない馬も入る）
   final List<HorseResult> horses;
 
   Map<String, dynamic> toJson() {
@@ -70,12 +81,10 @@ class HorseResult {
   });
 
   factory HorseResult.fromJson(Map<String, dynamic> json) {
-    // ignore: always_specify_types
-    final cornersJson = json['cornerPositions'];
+    final Object? cornersJson = json['cornerPositions'];
     final List<int> corners = <int>[];
     if (cornersJson is List) {
-      // ignore: always_specify_types
-      for (final corner in cornersJson) {
+      for (final Object? corner in cornersJson) {
         final int? position = corner?.toString().toInt();
         if (position != null) {
           corners.add(position);
@@ -96,13 +105,26 @@ class HorseResult {
   }
 
   final String name;
+
+  /// 着順（取消・中止などは 0）
   final int finishingPosition;
+
   final int horseNumber;
+
   final int popularity;
+
   final String jockey;
+
+  /// 走破タイム（例：1:51.4）。タイムのない馬は空
   final String finishTime;
+
+  /// 上がり3ハロン（例：38.4）
   final String last3f;
+
+  /// コーナーの通過順位（入っている分だけ前から。短い距離は2つだけのこともある）
   final List<int> cornerPositions;
+
+  /// 1着との差（秒）
   final String marginSeconds;
 
   /// 走破タイム（秒）。読めなければ null

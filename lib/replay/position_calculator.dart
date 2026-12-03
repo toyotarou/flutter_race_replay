@@ -87,7 +87,8 @@ class RacePositionCalculator {
   /// 上がり3ハロンの距離（m）
   static const double lastStretchMeters = 600;
 
-  /// 1〜4コーナーの位置（ゴールまでの残り距離・m）。仮の値
+  /// 1〜4コーナーの位置（ゴールまでの残り距離・m）。
+  /// 今は京都ダートに近い仮の値を、どの競馬場・距離でも使っている（競馬場ごとの値にするのは今後）
   static const List<double> cornerMetersBeforeFinish = <double>[1450, 1250, 700, 400];
 
   /// 点と点の間に最低限あける時間（秒）
@@ -96,6 +97,10 @@ class RacePositionCalculator {
   /// 同タイムの馬を、着順どおりにずらす時間（秒）
   static const double tieSpacingSeconds = 0.02;
 
+  /// 全馬の進み方を作る。タイムのない馬（取消・中止など）は入らない
+  ///
+  /// 使う値：走破タイム（ゴールの時刻）・上がり3ハロン（残り600m地点の時刻）・コーナー順位（道中の時刻）。
+  /// 道中は「先頭は一定の速さ、ほかの馬は残り600m地点での先頭との差を、コーナー順位の順に割り当てる」とみなす
   static List<HorseTrack> build(RaceReplay race) {
     final double totalDistance = race.distanceMeters.toDouble();
 

@@ -1,53 +1,36 @@
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
-// ignore: implementation_imports, depend_on_referenced_packages
-import 'package:riverpod/src/providers/future_provider.dart';
-
+import '../data/race_api.dart';
 import '../models/race_replay.dart';
+import '../models/race_search.dart';
 import '../replay/course_shape.dart';
 import '../replay/position_calculator.dart';
+import '../utility/functions.dart';
 
-/// 全データのレース
-const String fullRaceAssetPath = 'assets/races/kyoto_20260530_race10.json';
-
-/// 最低限データのレース（必須の項目＋表示用の馬名・着順だけ）
-const String minimumRaceAssetPath = 'assets/races/kyoto_20260530_race10_minimum.json';
-
-/// レースのデータを読み込む（ファイルごと）
-final FutureProviderFamily<RaceReplay, String> raceReplayProvider = FutureProvider.family<RaceReplay, String>((
-  Ref ref,
-  String assetPath,
-) async {
-  final String text = await rootBundle.loadString(assetPath);
-
-  // ignore: always_specify_types
-  final json = jsonDecode(text);
-
-  if (json is! Map<String, dynamic>) {
-    throw const FormatException('レースのデータの形が正しくありません');
-  }
-
-  return RaceReplay.fromJson(json);
-});
-
-/////////////////////////////////////////////
-
-/// A：平面の楕円コースで、色付きの丸を走らせる画面
+/// 平面の楕円コースで、枠の色の丸を走らせる画面
 class FlatCourseScreen extends HookConsumerWidget {
-  const FlatCourseScreen({super.key});
+  const FlatCourseScreen({super.key, this.request});
+
+  /// 再生するレース（ホームの一覧から選んだとき）。null ならお試しの桃山S（assets の JSON）
+  final ReplayRequest? request;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // レースの画面は横向きで見せる（閉じたら縦向きに戻る）
+    useLandscapeOrientation();
+
     final ValueNotifier<String> assetPath = useState(fullRaceAssetPath);
 
-    final AsyncValue<RaceReplay> raceAsync = ref.watch(raceReplayProvider(assetPath.value));
+    final ReplayRequest? apiRequest = request;
+
+    final AsyncValue<RaceReplay> raceAsync = apiRequest != null
+        ? ref.watch(apiRaceReplayProvider(apiRequest.race))
+        : ref.watch(raceReplayProvider(assetPath.value));
 
     // 右の操作パネルに置く操作（データの切り替えと、3D画面へ）
     final Widget headerActions = Column(
@@ -56,28 +39,34 @@ class FlatCourseScreen extends HookConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
 
       children: <Widget>[
-        SegmentedButton<String>(
-          segments: const <ButtonSegment<String>>[
-            // ignore: always_specify_types
-            ButtonSegment(value: fullRaceAssetPath, label: Text('全データ')),
+        // 全データ／最低限の切り替えは、お試しの桃山Sのときだけ
+        if (apiRequest == null)
+          SegmentedButton<String>(
+            segments: const <ButtonSegment<String>>[
+              ButtonSegment<String>(value: fullRaceAssetPath, label: Text('全データ')),
 
-            // ignore: always_specify_types
-            ButtonSegment(value: minimumRaceAssetPath, label: Text('最低限')),
-          ],
+              ButtonSegment<String>(value: minimumRaceAssetPath, label: Text('最低限')),
+            ],
 
-          selected: <String>{assetPath.value},
+            selected: <String>{assetPath.value},
 
-          showSelectedIcon: false,
+            showSelectedIcon: false,
 
-          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+            style: const ButtonStyle(visualDensity: VisualDensity.compact),
 
-          onSelectionChanged: (Set<String> selection) => assetPath.value = selection.first,
-        ),
+            onSelectionChanged: (Set<String> selection) => assetPath.value = selection.first,
+          ),
 
         Row(
           children: <Widget>[
+            // 前の画面（一覧かホーム）へ戻る
+            IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => context.pop()),
+
             Expanded(
-              child: TextButton(onPressed: () => context.push('/race3d'), child: const Text('3D再生')),
+              child: TextButton(
+                onPressed: () => context.push('/race3d', extra: apiRequest),
+                child: const Text('3D再生'),
+              ),
             ),
 
             Expanded(
@@ -127,9 +116,12 @@ class FlatCourseScreen extends HookConsumerWidget {
 
         error: (Object error, StackTrace stack) => messageView(Text('読み込みに失敗しました\n$error')),
 
-        data: (RaceReplay race) =>
-            // ignore: always_specify_types
-            _RaceReplayView(key: ValueKey(assetPath.value), race: race, headerActions: headerActions),
+        // レース（またはお試しのデータ）が変わったら、再生の状態を作り直す（key を変えると新しく作られる）
+        data: (RaceReplay race) => _RaceReplayView(
+              key: ValueKey<Object>(apiRequest?.race ?? assetPath.value),
+              race: race,
+              headerActions: headerActions,
+            ),
       ),
     );
   }
@@ -146,7 +138,7 @@ class _RaceReplayView extends HookWidget {
   final Widget headerActions;
 
   /// 重ねる操作パネルの色（下のコースが少し透ける）
-  static final Color panelColor = Colors.white.withValues(alpha: 0.75);
+  static final Color panelColor = Colors.black.withValues(alpha: 0.6);
 
   /// ゴール後も走らせておく時間（秒）
   static const double afterFinishSeconds = 3;
@@ -380,17 +372,10 @@ class _RaceReplayView extends HookWidget {
                     // 速さ
                     SegmentedButton<double>(
                       segments: const <ButtonSegment<double>>[
-                        // ignore: always_specify_types
-                        ButtonSegment(value: 1, label: Text('×1')),
-
-                        // ignore: always_specify_types
-                        ButtonSegment(value: 2, label: Text('×2')),
-
-                        // ignore: always_specify_types
-                        ButtonSegment(value: 4, label: Text('×4')),
-
-                        // ignore: always_specify_types
-                        ButtonSegment(value: 8, label: Text('×8')),
+                        ButtonSegment<double>(value: 1, label: Text('×1')),
+                        ButtonSegment<double>(value: 2, label: Text('×2')),
+                        ButtonSegment<double>(value: 4, label: Text('×4')),
+                        ButtonSegment<double>(value: 8, label: Text('×8')),
                       ],
 
                       selected: <double>{playbackSpeed.value},
@@ -494,7 +479,6 @@ class _FlatCoursePainter extends CustomPainter {
     final Paint railPaint = Paint()
       ..color = Colors.white
       ..style = PaintingStyle.stroke
-      // ..strokeWidth = 1.5 / scale;
       ..strokeWidth = 1.5 / screenScale;
 
     canvas.drawPath(course.buildLanePath(0), railPaint);
@@ -513,12 +497,10 @@ class _FlatCoursePainter extends CustomPainter {
 
       Paint()
         ..color = Colors.red
-        // ..strokeWidth = 3 / scale,
         ..strokeWidth = 3 / screenScale,
     );
 
     // 馬（後ろの馬から描いて、前の馬を上に重ねる）
-    // final double radius = math.max(horseRadiusMeters, minimumHorseRadiusPixels / scale);
     final double radius = math.max(horseRadiusMeters, minimumHorseRadiusPixels / screenScale);
 
     final List<HorseTrack> runners = tracks.toList()
@@ -527,7 +509,6 @@ class _FlatCoursePainter extends CustomPainter {
     for (final HorseTrack track in runners) {
       final int horseNumber = track.horse.horseNumber;
 
-      // final double laneOffset = _laneOffsetFor(horseNumber);
       // 実際に近い幅で計算した位置を、太く描いたコースの幅に合わせて広げる
       final double laneOffset = lanePlan.laneAt(horseNumber, currentSeconds) * trackWidthMeters / realTrackWidthMeters;
 
@@ -535,9 +516,9 @@ class _FlatCoursePainter extends CustomPainter {
 
       final Offset point = course.pointForRace(distance, raceDistance, laneOffset: laneOffset).position;
 
-      final int frame = _frameNumber(horseNumber, numberOfHorses);
+      final int frame = frameNumberOf(horseNumber, numberOfHorses);
 
-      canvas.drawCircle(point, radius, Paint()..color = _frameColor(frame));
+      canvas.drawCircle(point, radius, Paint()..color = frameColorOf(frame));
 
       canvas.drawCircle(
         point,
@@ -545,14 +526,13 @@ class _FlatCoursePainter extends CustomPainter {
         Paint()
           ..color = Colors.black54
           ..style = PaintingStyle.stroke
-          // ..strokeWidth = 1 / scale,
           ..strokeWidth = 1 / screenScale,
       );
 
       final TextPainter textPainter = TextPainter(
         text: TextSpan(
           text: '$horseNumber',
-          style: TextStyle(color: _frameTextColor(frame), fontSize: radius * 1.2, fontWeight: FontWeight.bold),
+          style: TextStyle(color: frameTextColorOf(frame), fontSize: radius * 1.2, fontWeight: FontWeight.bold),
         ),
 
         textDirection: TextDirection.ltr,
@@ -566,63 +546,5 @@ class _FlatCoursePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _FlatCoursePainter oldDelegate) =>
-      // oldDelegate.currentSeconds != currentSeconds || oldDelegate.tracks != tracks;
       oldDelegate.currentSeconds != currentSeconds || oldDelegate.tracks != tracks || oldDelegate.zoom != zoom;
-}
-
-/////////////////////////////////////////////
-
-/// 馬番から枠番を求める（JRA の決め方。18頭立ては未対応）
-int _frameNumber(int horseNumber, int numberOfHorses) {
-  if (numberOfHorses <= 8) {
-    return horseNumber.clamp(1, 8);
-  }
-
-  final int singleFrames = math.max(16 - numberOfHorses, 0);
-
-  if (horseNumber <= singleFrames) {
-    return horseNumber;
-  }
-
-  final int frame = singleFrames + ((horseNumber - singleFrames + 1) ~/ 2);
-
-  return frame.clamp(1, 8);
-}
-
-/////////////////////////////////////////////
-
-/// 枠の色
-Color _frameColor(int frame) {
-  switch (frame) {
-    case 1:
-      return const Color(0xFFFFFFFF);
-    case 2:
-      return const Color(0xFF222222);
-    case 3:
-      return const Color(0xFFE53935);
-    case 4:
-      return const Color(0xFF1E88E5);
-    case 5:
-      return const Color(0xFFFDD835);
-    case 6:
-      return const Color(0xFF43A047);
-    case 7:
-      return const Color(0xFFFB8C00);
-    default:
-      return const Color(0xFFF48FB1);
-  }
-}
-
-/////////////////////////////////////////////
-
-/// 枠の色の上に乗せる文字の色
-Color _frameTextColor(int frame) {
-  switch (frame) {
-    case 1:
-    case 5:
-    case 8:
-      return Colors.black;
-    default:
-      return Colors.white;
-  }
 }

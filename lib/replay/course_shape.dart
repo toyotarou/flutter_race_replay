@@ -27,7 +27,6 @@ typedef VenueCourseSize = ({
 /// 右回りのときは、ホームストレッチは下側で、右から左へ走る。
 /// 左回りのときは、左右を入れかえて、左から右へ走る。
 class OvalCourseShape {
-  // const OvalCourseShape({required this.lapLength, required this.straightLength, required this.finishLapPosition});
   const OvalCourseShape({
     required this.lapLength,
     required this.straightLength,
@@ -191,9 +190,9 @@ class OvalCourseShape {
       heading = theta + math.pi / 2;
     }
 
+    // 進む向きに対して外側（コースの外）を向く向き。内ラチから laneOffset だけ外へずらす
     final Offset outward = Offset(math.sin(heading), -math.cos(heading));
 
-    // return CoursePoint(base + outward * laneOffset, heading);
     final Offset position = base + outward * laneOffset;
 
     if (clockwise) {
