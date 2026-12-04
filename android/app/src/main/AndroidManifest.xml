@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 馬眼力のサーバ（baganriki.com）からレースの一覧とデータを読むため。リリース版でも必要 -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="flutter_race_replay"
         android:name="${applicationName}"

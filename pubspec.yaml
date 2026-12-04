@@ -27,6 +27,8 @@ dev_dependencies:
     sdk: flutter
 
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+  flutter_native_splash: ^2.4.8
 
 flutter:
 
@@ -49,3 +51,23 @@ flutter:
     - path: flutter_scene_generated/opengl_es/
       platforms:
         - web
+
+# アプリのアイコン（dart run flutter_launcher_icons で android・ios のアイコンを作る）
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/images/ic_launcher.png"
+  # iOS のアイコンは透明な部分があると申請で弾かれるので、透明を黒で埋める
+  remove_alpha_ios: true
+  background_color_ios: "#000000"
+
+# スプラッシュ画面（dart run flutter_native_splash:create で作る）。アプリの黒ベースに合わせて背景は黒
+flutter_native_splash:
+  color: "#000000"
+  image: assets/images/horse.png
+  android_12:
+    color: "#000000"
+    image: assets/images/horse.png
+  android: true
+  ios: true
+  fullscreen: true
