@@ -50,6 +50,17 @@ class RaceReplay {
   /// 全出走馬（タイムのない馬も入る）
   final List<HorseResult> horses;
 
+  /// 馬名から、このレースでの馬番を探す。見つからなければ（または馬名が null なら）null
+  int? horseNumberOf(String? horseName) {
+    for (final HorseResult horse in horses) {
+      if (horseName != null && horse.name == horseName) {
+        return horse.horseNumber;
+      }
+    }
+
+    return null;
+  }
+
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       'raceDate': raceDate,

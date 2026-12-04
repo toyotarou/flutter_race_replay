@@ -11,6 +11,7 @@ import '../models/race_search.dart';
 import '../replay/course_shape.dart';
 import '../replay/position_calculator.dart';
 import '../utility/functions.dart';
+import 'parts/horse_rank_bar.dart';
 
 /// 平面の楕円コースで、枠の色の丸を走らせる画面
 class FlatCourseScreen extends HookConsumerWidget {
@@ -110,6 +111,8 @@ class FlatCourseScreen extends HookConsumerWidget {
               key: ValueKey<Object>(apiRequest?.race ?? assetPath.value),
               race: race,
               headerActions: headerActions,
+              // 馬から探したときは、その馬の列を白い枠で囲む
+              blackHorseNumber: race.horseNumberOf(apiRequest?.blackHorseName),
             ),
       ),
     );
@@ -119,15 +122,18 @@ class FlatCourseScreen extends HookConsumerWidget {
 /////////////////////////////////////////////
 
 class _RaceReplayView extends HookWidget {
-  const _RaceReplayView({super.key, required this.race, required this.headerActions});
+  const _RaceReplayView({super.key, required this.race, required this.headerActions, this.blackHorseNumber});
 
   final RaceReplay race;
+
+  /// 馬から探したときの馬の馬番（馬番の列で白い枠で囲む）。null なら囲まない
+  final int? blackHorseNumber;
 
   /// 右の操作パネルに置く操作（データの切り替えと、戻るボタン）
   final Widget headerActions;
 
-  /// 重ねる操作パネルの色（下のコースが少し透ける）
-  static final Color panelColor = Colors.black.withValues(alpha: 0.6);
+  /// 重ねる操作パネルの色（薄い黒。下のコースが透けて見える）
+  static final Color panelColor = Colors.black.withValues(alpha: 0.3);
 
   /// ゴール後も走らせておく時間（秒）
   static const double afterFinishSeconds = 3;
@@ -260,50 +266,105 @@ class _RaceReplayView extends HookWidget {
 
     final TextTheme textTheme = Theme.of(context).textTheme;
 
+    // 馬番 → 今の順位（進んだ距離の順。タイムのない馬は入らない）
+    final List<HorseTrack> standings = tracks.toList()
+      ..sort((HorseTrack a, HorseTrack b) => b.distanceAt(currentSeconds).compareTo(a.distanceAt(currentSeconds)));
+
+    final Map<int, int> currentRanks = <int, int>{
+      for (int i = 0; i < standings.length; i++) standings[i].horse.horseNumber: i + 1,
+    };
+
+    // 馬番 → 最終順位（着順）
+    final Map<int, int> finalRanks = <int, int>{
+      for (final HorseResult horse in race.horses) horse.horseNumber: horse.finishingPosition,
+    };
+
+    final List<int> horseNumbers = race.horses.map((HorseResult horse) => horse.horseNumber).toList()..sort();
+
     // コースは左に全部見えるように描いて、操作は右の4分の1にまとめる
     return SafeArea(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
 
         children: <Widget>[
-          // 左：コース（2本指で広げると拡大、1本指でずらせる）
+          // 左：コースを全体に描いて、上に馬番の列を半透明で重ねる
           Expanded(
             flex: courseFlex,
 
-            child: InteractiveViewer(
-              transformationController: zoomController,
+            child: Stack(
+              children: <Widget>[
+                // コース（2本指で広げると拡大、1本指でずらせる、2回タップで等倍に戻す）
+                Positioned.fill(
+                  child: GestureDetector(
+                    onDoubleTap: () => zoomController.value = Matrix4.identity(),
 
-              minScale: minimumZoom,
+                    child: InteractiveViewer(
+                      transformationController: zoomController,
 
-              maxScale: maximumZoom,
+                      minScale: minimumZoom,
 
-              child: SizedBox.expand(
-                child: CustomPaint(
-                  painter: _FlatCoursePainter(
-                    course: course,
+                      maxScale: maximumZoom,
 
-                    tracks: tracks,
+                      child: SizedBox.expand(
+                        child: CustomPaint(
+                          painter: _FlatCoursePainter(
+                            course: course,
 
-                    lanePlan: lanePlan,
+                            tracks: tracks,
 
-                    raceDistance: race.distanceMeters.toDouble(),
+                            lanePlan: lanePlan,
 
-                    currentSeconds: currentSeconds,
+                            raceDistance: race.distanceMeters.toDouble(),
 
-                    numberOfHorses: race.horses.length,
+                            currentSeconds: currentSeconds,
 
-                    zoom: zoom,
+                            numberOfHorses: race.horses.length,
 
-                    turf: race.surface == 'turf',
+                            zoom: zoom,
 
-                    turfStartMeters: OvalCourseShape.turfStartMetersFor(
-                      race.venue,
-                      race.distanceMeters,
-                      race.surface,
+                            turf: race.surface == 'turf',
+
+                            turfStartMeters: OvalCourseShape.turfStartMetersFor(
+                              race.venue,
+                              race.distanceMeters,
+                              race.surface,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
+
+                // 馬番の列（3Dと同じ形。押しても何も起きない）
+                Positioned(
+                  left: 8,
+
+                  top: 8,
+
+                  right: 0,
+
+                  child: Container(
+                    decoration: panelDecoration,
+
+                    child: HorseRankBar(
+                      horseNumbers: horseNumbers,
+
+                      numberOfHorses: race.horses.length,
+
+                      currentRanks: currentRanks,
+
+                      horseNames: <int, String>{
+                        for (final HorseResult horse in race.horses) horse.horseNumber: horse.name,
+                      },
+
+                      finalRanks: finalRanks,
+
+                      blackHorseNumber: blackHorseNumber,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
 

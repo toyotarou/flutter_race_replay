@@ -15,6 +15,7 @@ import '../models/race_search.dart';
 import '../replay/course_shape.dart';
 import '../replay/position_calculator.dart';
 import '../utility/functions.dart';
+import 'parts/horse_rank_bar.dart';
 
 /// 走らせる馬の3Dモデル（白馬。黒馬は色を塗りかえて作る）
 const String runnerModelSourcePath = 'assets/models/WhiteHorse.glb';
@@ -127,7 +128,7 @@ class Race3dScreen extends HookConsumerWidget {
               // 馬から探したときは、その馬を黒馬にする。お試しの桃山Sは2番
               blackHorseNumber: apiRequest == null
                   ? trialBlackHorseNumber
-                  : _horseNumberOf(race, apiRequest.blackHorseName),
+                  : race.horseNumberOf(apiRequest.blackHorseName),
             ),
       ),
     );
@@ -221,8 +222,8 @@ class _Race3dView extends HookWidget {
   /// 馬の視点：見ている先の高さ（m）
   static const double riderLookHeightMeters = 1.2;
 
-  /// 上の操作パーツ（戻るボタンと馬番ボタン）の高さ。馬番の○・今の順位・最終順位と、黒馬の白い枠が入る高さ
-  static const double topBarHeight = 96;
+  /// 上の操作パーツ（戻るボタンと馬番の列）の高さ。馬番の列の高さに合わせる
+  static const double topBarHeight = HorseRankBar.barHeight;
 
   /// 太陽のある向き（race_sky.fmat の sun_direction と同じ値にして、空の太陽と影の向きをそろえる）
   static final vm.Vector3 sunDirection = vm.Vector3(0.3, 0.5, -0.6);
@@ -802,7 +803,7 @@ class _Race3dView extends HookWidget {
                       ?dataSelector,
 
                       Expanded(
-                        child: _HorseSelectBar(
+                        child: HorseRankBar(
                           horseNumbers: horseNumbers,
 
                           numberOfHorses: numberOfHorses,
@@ -810,6 +811,10 @@ class _Race3dView extends HookWidget {
                           selectedHorseNumber: focusedHorseNumber.value,
 
                           currentRanks: currentRanks,
+
+                          horseNames: <int, String>{
+                            for (final HorseResult horse in race.horses) horse.horseNumber: horse.name,
+                          },
 
                           // 最終順位（レースの結果の着順）
                           finalRanks: <int, int>{
@@ -1267,116 +1272,6 @@ class _Race3dView extends HookWidget {
   scene3d.UnlitMaterial _unlitMaterial(Color color) => scene3d.UnlitMaterial()..baseColorFactor = _colorVector(color);
 }
 
-/// 画面上部の馬番のボタン（下に今の順位、その下に最終順位）。押すとその馬の視点、もう一度押すと解除
-class _HorseSelectBar extends StatelessWidget {
-  const _HorseSelectBar({
-    required this.horseNumbers,
-    required this.numberOfHorses,
-    required this.selectedHorseNumber,
-    required this.currentRanks,
-    required this.finalRanks,
-    this.blackHorseNumber,
-    required this.onSelected,
-  });
-
-  /// 黒馬を囲む白い枠の太さ
-  static const double blackHorseBorderWidth = 3;
-
-  final List<int> horseNumbers;
-
-  final int numberOfHorses;
-
-  final int? selectedHorseNumber;
-
-  final Map<int, int> currentRanks;
-
-  /// 最終順位（馬番 → 着順。0 は取消・中止など）
-  final Map<int, int> finalRanks;
-
-  /// 黒馬の馬番（null なら黒馬なし）
-  final int? blackHorseNumber;
-
-  final ValueChanged<int?> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    // 順位の文字（選んでいる馬は太字）
-    TextStyle rankStyle(int horseNumber) {
-      return TextStyle(
-        fontSize: 12,
-
-        fontWeight: selectedHorseNumber == horseNumber ? FontWeight.bold : FontWeight.normal,
-      );
-    }
-
-    return SizedBox(
-      height: _Race3dView.topBarHeight,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-
-        children: <Widget>[
-          for (final int horseNumber in horseNumbers)
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-
-              child: GestureDetector(
-                onTap: () => onSelected(horseNumber),
-
-                // 黒馬は「馬番の○・今の順位・最終順位」をまとめて白い枠で囲む（ほかの馬は同じ大きさの透明な枠）
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
-
-                  decoration: BoxDecoration(
-                    border: Border.all(
-                      color: horseNumber == blackHorseNumber ? Colors.white : Colors.transparent,
-                      width: blackHorseBorderWidth,
-                    ),
-
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-
-                    children: <Widget>[
-                      _FrameChip(
-                        horseNumber: horseNumber,
-
-                        numberOfHorses: numberOfHorses,
-
-                        size: 40,
-
-                        selected: selectedHorseNumber == horseNumber,
-                      ),
-
-                      const SizedBox(height: 2),
-
-                      // 今の順位
-                      Text(
-                        currentRanks[horseNumber] == null ? '-' : '${currentRanks[horseNumber]}位',
-
-                        style: rankStyle(horseNumber),
-                      ),
-
-                      // 最終順位（見出しなしで「X位」。取消・中止などは「-」）
-                      Text(
-                        (finalRanks[horseNumber] ?? 0) > 0 ? '${finalRanks[horseNumber]}位' : '-',
-
-                        style: rankStyle(horseNumber),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
 /// 上のバーの右端に出すレース情報（例：2026-05-30 京都 10R / 桃山ステークス / ダ1800m 良）
 class _RaceInfo extends StatelessWidget {
   const _RaceInfo({required this.race});
@@ -1460,7 +1355,7 @@ class _StandingsPanel extends StatelessWidget {
                     child: Text('${i + 1}', style: const TextStyle(color: Colors.white)),
                   ),
 
-                  _FrameChip(horseNumber: topFive[i].track.horse.horseNumber, numberOfHorses: numberOfHorses),
+                  FrameChip(horseNumber: topFive[i].track.horse.horseNumber, numberOfHorses: numberOfHorses),
 
                   const SizedBox(width: 6),
 
@@ -1476,67 +1371,10 @@ class _StandingsPanel extends StatelessWidget {
 
 //////////////////////////////////////
 
-/// 枠色の丸に馬番を書いたもの
-class _FrameChip extends StatelessWidget {
-  const _FrameChip({required this.horseNumber, required this.numberOfHorses, this.size = 22, this.selected = false});
-
-  final int horseNumber;
-
-  final int numberOfHorses;
-
-  final double size;
-
-  final bool selected;
-
-  @override
-  Widget build(BuildContext context) {
-    final int frame = frameNumberOf(horseNumber, numberOfHorses);
-
-    return Container(
-      width: size,
-
-      height: size,
-
-      alignment: Alignment.center,
-
-      decoration: BoxDecoration(
-        color: frameColorOf(frame),
-
-        shape: BoxShape.circle,
-
-        border: Border.all(color: selected ? Colors.red : Colors.black54, width: selected ? 3 : 1),
-      ),
-
-      child: Text(
-        '$horseNumber',
-
-        style: TextStyle(fontSize: size * 0.55, fontWeight: FontWeight.bold, color: frameTextColorOf(frame)),
-      ),
-    );
-  }
-}
-
 //////////////////////////////////////
 
 /// 平面の (x, y) を3Dの位置にする。平面の下向き(+y)が3Dの手前(-z)になる
 vm.Vector3 _toWorld(Offset point, double height) => vm.Vector3(point.dx, height, -point.dy);
-
-//////////////////////////////////////
-
-/// 馬名から、そのレースでの馬番を探す。見つからなければ null
-int? _horseNumberOf(RaceReplay race, String? horseName) {
-  if (horseName == null) {
-    return null;
-  }
-
-  for (final HorseResult horse in race.horses) {
-    if (horse.name == horseName) {
-      return horse.horseNumber;
-    }
-  }
-
-  return null;
-}
 
 //////////////////////////////////////
 
